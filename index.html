@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e" id="meta-theme-color">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="RD Collect">
+  <meta name="description" content="Android mobile app for 60-month Recurring Deposit (RD) collection across 50+ clients.">
+  <title>RD Collect 60</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top App Bar -->
+    <header id="top-bar" class="top-bar">
+      <div class="top-bar-left">
+        <button id="btn-back" class="icon-btn hidden" aria-label="Back">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="top-bar-titles">
+          <h1 id="page-title" class="page-title">RD Collect 60</h1>
+          <p id="page-subtitle" class="page-subtitle">50 clients • 60-month tenure</p>
+        </div>
+      </div>
+      <div id="top-bar-actions" class="top-bar-actions">
+        <button id="btn-quick-rename" class="icon-btn" title="Bulk edit names & amounts" aria-label="Bulk edit clients">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        </button>
+        <button id="btn-theme-toggle" class="icon-btn" title="Toggle dark mode" aria-label="Toggle dark mode">
+          <svg id="icon-moon" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+          <svg id="icon-sun" class="hidden" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Content -->
+    <main id="main-content" class="main-content">
+      <!-- TAB 1: CLIENTS -->
+      <section id="view-clients" class="view active">
+        <div id="hero-summary" class="hero-card"></div>
+
+        <div id="setup-tip" class="tip-banner hidden">
+          <div class="tip-banner-text">
+            <strong>Ready for your 50 clients!</strong> Tap the pencil icon above or open any client to edit names, monthly RD amounts, and collection dates.
+          </div>
+          <button id="btn-dismiss-tip" class="tip-close" aria-label="Dismiss tip">✕</button>
+        </div>
+
+        <div class="controls-sticky">
+          <div class="search-row">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="client-search" type="search" placeholder="Search name, #no, account, phone..." autocomplete="off">
+              <button id="btn-clear-search" class="clear-btn hidden" aria-label="Clear search">✕</button>
+            </div>
+            <select id="client-sort" class="sort-select" aria-label="Sort clients">
+              <option value="order"># Order</option>
+              <option value="name">Name A–Z</option>
+              <option value="dueDay">Due Day</option>
+              <option value="pendingDesc">Pending ↓</option>
+              <option value="amountDesc">RD Amt ↓</option>
+              <option value="overdueDesc">Overdue ↓</option>
+            </select>
+          </div>
+
+          <div id="client-filters" class="chip-row">
+            <button class="chip active" data-filter="all">All <span class="chip-count" id="cnt-all">0</span></button>
+            <button class="chip" data-filter="due">Due Now <span class="chip-count" id="cnt-due">0</span></button>
+            <button class="chip" data-filter="pending">Pending <span class="chip-count" id="cnt-pending">0</span></button>
+            <button class="chip" data-filter="paidMonth">Paid This Mo <span class="chip-count" id="cnt-paid">0</span></button>
+            <button class="chip" data-filter="completed">Completed <span class="chip-count" id="cnt-done">0</span></button>
+          </div>
+        </div>
+
+        <div id="clients-list" class="card-list"></div>
+      </section>
+
+      <!-- TAB 2: COLLECT (MONTHLY CHECKLIST) -->
+      <section id="view-collect" class="view">
+        <div class="month-nav-card">
+          <button id="btn-prev-month" class="month-nav-btn" aria-label="Previous month">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <div class="month-nav-center">
+            <div id="collect-month-label" class="month-nav-title">December 2026</div>
+            <button id="btn-today-month" class="month-nav-sub">Jump to this month</button>
+          </div>
+          <button id="btn-next-month" class="month-nav-btn" aria-label="Next month">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+        </div>
+
+        <div id="collect-summary" class="mini-kpi-grid"></div>
+
+        <div class="controls-sticky collect-controls">
+          <div class="date-strip">
+            <label for="quick-collect-date">Date:</label>
+            <input id="quick-collect-date" type="date" class="inline-date-input">
+            <div class="quick-mode-toggle" id="quick-mode-toggle" aria-label="Default payment mode">
+              <button type="button" class="qmt-btn active" data-qmode="Cash">Cash</button>
+              <button type="button" class="qmt-btn" data-qmode="GPay">GPay</button>
+            </div>
+          </div>
+          <div id="collect-filters" class="chip-row">
+            <button class="chip active" data-cfilter="unpaid">Unpaid</button>
+            <button class="chip" data-cfilter="dueToday">Due Today/Overdue</button>
+            <button class="chip" data-cfilter="paid">Paid</button>
+            <button class="chip" data-cfilter="gpay">GPay Only</button>
+            <button class="chip" data-cfilter="cash">Cash Only</button>
+            <button class="chip" data-cfilter="all">All</button>
+          </div>
+        </div>
+
+        <div id="collect-list" class="card-list"></div>
+      </section>
+
+      <!-- TAB 3: HISTORY / REGISTER -->
+      <section id="view-history" class="view">
+        <div class="history-controls-card">
+          <div class="segmented" role="tablist">
+            <button class="seg-btn active" data-hmode="day">By Date</button>
+            <button class="seg-btn" data-hmode="month">By Month</button>
+            <button class="seg-btn" data-hmode="all">All Months</button>
+          </div>
+          <div id="history-picker-wrap" class="history-picker-row">
+            <button type="button" id="btn-hist-prev" class="step-btn" aria-label="Previous">‹</button>
+            <input id="history-date-input" type="date" class="form-input compact-input">
+            <input id="history-month-input" type="month" class="form-input compact-input hidden">
+            <button type="button" id="btn-hist-next" class="step-btn" aria-label="Next">›</button>
+            <button id="btn-history-today" class="btn btn-soft compact-btn">Today</button>
+          </div>
+          <div id="history-mode-filters" class="chip-row" style="margin-top:8px;padding-bottom:0">
+            <button class="chip active" data-hmfilter="all">All Modes</button>
+            <button class="chip" data-hmfilter="GPay">GPay</button>
+            <button class="chip" data-hmfilter="Cash">Cash</button>
+            <button class="chip" data-hmfilter="Bank">Bank</button>
+            <button class="chip" data-hmfilter="discount">Discounted</button>
+          </div>
+        </div>
+
+        <div id="history-summary" class="hero-card hero-compact"></div>
+        <div id="history-breakdown"></div>
+        <div id="history-list" class="card-list"></div>
+      </section>
+
+      <!-- TAB 4: SUMMARY & SETTINGS -->
+      <section id="view-summary" class="view">
+        <div id="summary-dashboard"></div>
+      </section>
+
+      <!-- CLIENT DETAIL (60-MONTH PASSBOOK) -->
+      <section id="view-detail" class="view">
+        <div id="detail-content"></div>
+      </section>
+    </main>
+
+    <!-- Floating Action Button (Add Client) -->
+    <button id="fab-add" class="fab" aria-label="Add new client">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <span>Add Client</span>
+    </button>
+
+    <!-- Bottom Navigation Bar (Android Material 3) -->
+    <nav id="bottom-nav" class="bottom-nav" aria-label="Main navigation">
+      <button class="nav-item active" data-tab="clients">
+        <span class="nav-pill">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
+        </span>
+        <span class="nav-label">Clients</span>
+      </button>
+      <button class="nav-item" data-tab="collect">
+        <span class="nav-pill">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg>
+        </span>
+        <span class="nav-label">Collect</span>
+      </button>
+      <button class="nav-item" data-tab="history">
+        <span class="nav-pill">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+        </span>
+        <span class="nav-label">History</span>
+      </button>
+      <button class="nav-item" data-tab="summary">
+        <span class="nav-pill">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        </span>
+        <span class="nav-label">Summary</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Sheet Backdrop -->
+  <div id="sheet-backdrop" class="sheet-backdrop hidden"></div>
+
+  <!-- Bottom Sheet: Add / Edit Client -->
+  <div id="sheet-client" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-client-title">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2 id="sheet-client-title">Add New Client</h2>
+      <button class="icon-btn" data-close-sheet aria-label="Close">✕</button>
+    </div>
+    <form id="form-client" class="sheet-body">
+      <input type="hidden" id="cf-id">
+      <div class="form-group">
+        <label for="cf-name">Client Name *</label>
+        <input id="cf-name" class="form-input" type="text" required placeholder="e.g., Rajesh Kumar" autocomplete="off">
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="cf-amount">Monthly RD (₹) *</label>
+          <input id="cf-amount" class="form-input" type="number" min="1" step="1" required placeholder="1000" inputmode="numeric">
+        </div>
+        <div class="form-group">
+          <label for="cf-due-day">Due Day (1–31) *</label>
+          <input id="cf-due-day" class="form-input" type="number" min="1" max="31" required placeholder="5" inputmode="numeric">
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="cf-start-date">RD Start Date *</label>
+          <input id="cf-start-date" class="form-input" type="date" required>
+        </div>
+        <div class="form-group" id="cf-prepaid-wrap">
+          <label for="cf-prepaid">Already Paid Months</label>
+          <input id="cf-prepaid" class="form-input" type="number" min="0" max="60" value="0" inputmode="numeric">
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="cf-phone">Phone (Optional)</label>
+          <input id="cf-phone" class="form-input" type="tel" placeholder="9876543210" inputmode="tel">
+        </div>
+        <div class="form-group">
+          <label for="cf-account">Account / Passbook No.</label>
+          <input id="cf-account" class="form-input" type="text" placeholder="RD-001">
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="cf-notes">Notes (Optional)</label>
+        <input id="cf-notes" class="form-input" type="text" placeholder="Address, landmark, nominee...">
+      </div>
+      <div id="cf-preview" class="form-preview"></div>
+      <div class="sheet-actions">
+        <button type="button" id="btn-delete-client" class="btn btn-danger-soft hidden">Delete</button>
+        <button type="button" class="btn btn-ghost" data-close-sheet>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Client</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Bottom Sheet: Collect / Edit Installment -->
+  <div id="sheet-payment" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-payment-title">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <div>
+        <h2 id="sheet-payment-title">Record Collection</h2>
+        <p id="sheet-payment-sub" class="sheet-sub"></p>
+      </div>
+      <button class="icon-btn" data-close-sheet aria-label="Close">✕</button>
+    </div>
+    <form id="form-payment" class="sheet-body">
+      <input type="hidden" id="pf-client-id">
+      <input type="hidden" id="pf-month-num">
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="pf-date">Collection Date *</label>
+          <input id="pf-date" class="form-input" type="date" required>
+        </div>
+        <div class="form-group">
+          <label for="pf-amount">Net Paid (₹) *</label>
+          <input id="pf-amount" class="form-input" type="number" min="0" step="1" required inputmode="numeric">
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="pf-discount">Discount (₹, Optional)</label>
+          <input id="pf-discount" class="form-input" type="number" min="0" step="1" value="0" inputmode="numeric">
+        </div>
+        <div class="form-group">
+          <label>RD Credited</label>
+          <div id="pf-credit-preview" class="credit-pill tabular">₹0</div>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Payment Mode</label>
+        <div class="mode-pills" id="pf-mode-pills">
+          <button type="button" class="mode-pill active" data-mode="Cash">Cash</button>
+          <button type="button" class="mode-pill" data-mode="GPay">GPay</button>
+          <button type="button" class="mode-pill" data-mode="Bank">Bank</button>
+          <button type="button" class="mode-pill" data-mode="Other">Other</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="pf-note">Note / Receipt Ref (Optional)</label>
+        <input id="pf-note" class="form-input" type="text" placeholder="e.g., GPay ref, late fee included...">
+      </div>
+      <div class="sheet-actions">
+        <button type="button" id="btn-unpay" class="btn btn-danger-soft hidden">Mark Unpaid</button>
+        <button type="button" class="btn btn-ghost" data-close-sheet>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Payment</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Bottom Sheet: Bulk / Yearly Payment with Discount -->
+  <div id="sheet-bulk-pay" class="sheet hidden" role="dialog" aria-modal="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <div>
+        <h2>Bulk / Yearly Payment</h2>
+        <p id="bp-sub" class="sheet-sub"></p>
+      </div>
+      <button class="icon-btn" data-close-sheet aria-label="Close">✕</button>
+    </div>
+    <form id="form-bulk-pay" class="sheet-body">
+      <input type="hidden" id="bp-client-id">
+      <div class="form-group">
+        <label>Quick Duration Preset</label>
+        <div class="preset-row" id="bp-presets">
+          <button type="button" class="preset-chip" data-months="3">3 Mo</button>
+          <button type="button" class="preset-chip" data-months="6">6 Mo</button>
+          <button type="button" class="preset-chip preset-yearly" data-months="12">★ Yearly (12 Mo)</button>
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="bp-from">From Month #</label>
+          <input id="bp-from" class="form-input" type="number" min="1" max="60" required inputmode="numeric">
+        </div>
+        <div class="form-group">
+          <label for="bp-to">To Month #</label>
+          <input id="bp-to" class="form-input" type="number" min="1" max="60" required inputmode="numeric">
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="bp-date">Collection Date *</label>
+        <input id="bp-date" class="form-input" type="date" required>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="bp-disc-type">Yearly / Bulk Discount</label>
+          <select id="bp-disc-type" class="form-input">
+            <option value="none">No Discount</option>
+            <option value="flat">Flat Amount (₹)</option>
+            <option value="percent">Percentage (%)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="bp-disc-val" id="bp-disc-val-label">Discount Value</label>
+          <input id="bp-disc-val" class="form-input" type="number" min="0" step="0.1" value="0" inputmode="decimal" disabled>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Payment Mode</label>
+        <div class="mode-pills" id="bp-mode-pills">
+          <button type="button" class="mode-pill active" data-mode="Cash">Cash</button>
+          <button type="button" class="mode-pill" data-mode="GPay">GPay</button>
+          <button type="button" class="mode-pill" data-mode="Bank">Bank</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="bp-note">Note (Optional)</label>
+        <input id="bp-note" class="form-input" type="text" placeholder="e.g., Yearly advance with discount">
+      </div>
+      <div id="bp-preview" class="form-preview"></div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" data-close-sheet>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="bp-submit-btn">Save Payment</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Bottom Sheet: Bulk Rename & Amounts Editor -->
+  <div id="sheet-bulk-edit" class="sheet sheet-tall hidden" role="dialog" aria-modal="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <div>
+        <h2>Quick Edit All Clients</h2>
+        <p class="sheet-sub">Update names, monthly RD amounts, and due days in one place</p>
+      </div>
+      <button class="icon-btn" data-close-sheet aria-label="Close">✕</button>
+    </div>
+    <div class="sheet-body sheet-body-scroll">
+      <div id="bulk-edit-list" class="bulk-edit-list"></div>
+    </div>
+    <div class="sheet-footer-fixed">
+      <button type="button" class="btn btn-ghost" data-close-sheet>Cancel</button>
+      <button type="button" id="btn-save-bulk-edit" class="btn btn-primary">Save All Changes</button>
+    </div>
+  </div>
+
+  <!-- Bottom Sheet: Confirm Dialog -->
+  <div id="sheet-confirm" class="sheet hidden" role="dialog" aria-modal="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2 id="confirm-title">Confirm</h2>
+      <button class="icon-btn" data-close-sheet aria-label="Close">✕</button>
+    </div>
+    <div class="sheet-body">
+      <p id="confirm-message" class="confirm-text"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" data-close-sheet>Cancel</button>
+        <button type="button" id="btn-confirm-ok" class="btn btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Sheet: Install on Android Guide -->
+  <div id="sheet-install" class="sheet hidden" role="dialog" aria-modal="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2>Install on Android Mobile</h2>
+      <button class="icon-btn" data-close-sheet aria-label="Close">✕</button>
+    </div>
+    <div class="sheet-body install-guide">
+      <div id="install-prompt-box" class="install-box hidden">
+        <p>Your browser supports one-tap installation as an Android app!</p>
+        <button id="btn-native-install" class="btn btn-primary btn-block">Install RD Collect App</button>
+      </div>
+      <ol class="install-steps">
+        <li>Open this app in <strong>Google Chrome</strong> on your Android phone.</li>
+        <li>Tap the <strong>⋮ (three dots)</strong> menu in the top-right corner.</li>
+        <li>Tap <strong>"Install app"</strong> or <strong>"Add to Home screen"</strong>.</li>
+        <li>The <strong>RD Collect</strong> icon will appear on your home screen and open full-screen like a native Android app — even <strong>offline</strong>!</li>
+      </ol>
+      <div class="install-note">
+        <strong>Tip:</strong> All data is stored privately on your phone. Use <strong>Export JSON Backup</strong> weekly from the Summary tab and save it to Google Drive or WhatsApp yourself so you never lose your records.
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-primary btn-block" data-close-sheet>Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden file input for JSON restore -->
+  <input id="input-import-json" type="file" accept="application/json,.json" class="hidden">
+
+  <!-- Toast with Undo -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span id="toast-msg"></span>
+    <button id="toast-undo" class="toast-undo hidden">UNDO</button>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
