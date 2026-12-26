@@ -24,7 +24,7 @@ An offline-first **Android mobile app** built to track **60-month Recurring Depo
 - **Android Mobile Ready & Offline**:
   - Material 3 mobile layout, bottom navigation, touch-friendly controls, Dark Mode toggle, and **Undo** toast after payments.
   - Works offline via Service Worker (`sw.js`) and saves data locally on your device.
-- **Yearly Excel Statement Backup (`.xlsx`)**: Multi-sheet Excel workbook for any **Calendar Year (Jan–Dec)**, **Financial Year (Apr–Mar)**, or **All Years Combined** with 4 formatted sheets: `Yearly Summary`, `Client Statements`, `Date-Wise Register`, and `All Entries`.
+- **Yearly Excel Statement Backup (`.xlsx`)**: Multi-sheet Excel workbook for any **Calendar Year (Jan–Dec)**, **Financial Year (Apr–Mar)**, or **All Years Combined** with 5 formatted sheets: `Yearly Summary`, `Client Statements`, `Date-Wise Register`, `All Entries`, and `60-Mo Collection Dates` (all clients × M1–M60 collection dates).
 - **One-tap CSV Exports** (Monthly GPay/Cash, Client Summary, Full 60-Month Ledger, Individual Passbook), **JSON Backup / Restore**, and **WhatsApp Reminder / Receipt** text sharing.
 
 ## Use on Android Mobile — NO Server Needed (Recommended)

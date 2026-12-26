@@ -1223,9 +1223,9 @@
         <div class="excel-box">
           <div class="excel-box-head">
             <span class="excel-box-title">Yearly Excel Statement</span>
-            <span class="excel-badge">4-Sheet .xlsx</span>
+            <span class="excel-badge">5-Sheet .xlsx</span>
           </div>
-          <p class="excel-sub">Includes Yearly Summary, Client Statements, Date-Wise Register &amp; All Entries (GPay, Cash, Discounts &amp; Pending).</p>
+          <p class="excel-sub">Includes Yearly Summary, Client Statements, Date-Wise Register, All Entries &amp; 60-Mo Collection Dates (all clients, M1–M60).</p>
           <div class="excel-controls">
             <select id="excel-year-mode" class="excel-select" aria-label="Year type">
               <option value="cal" ${ui.excelYearMode === 'cal' ? 'selected' : ''}>Calendar (Jan–Dec)</option>
@@ -2408,11 +2408,68 @@
       ]
     ];
 
+    // Sheet 5: 60-Mo Collection Dates (All Clients × M1–M60)
+    const monthHeaders = [];
+    const monthPaidCounts = new Array(TENURE_MONTHS).fill(0);
+    for (let m = 1; m <= TENURE_MONTHS; m++) {
+      monthHeaders.push(`M${m}`);
+    }
+    let sumMonthlyRD = 0;
+    let sumTotalPaidMo = 0;
+    const s5Data = sortedClients.map((c) => {
+      const s = computeClientStats(c);
+      sumMonthlyRD += Number(c.monthlyAmount) || 0;
+      sumTotalPaidMo += s.paidCount;
+      const monthDates = [];
+      for (let m = 1; m <= TENURE_MONTHS; m++) {
+        const p = c.payments && c.payments[String(m)];
+        if (p) {
+          monthDates.push(p.date ? formatDateShort(p.date) : 'Paid');
+          monthPaidCounts[m - 1]++;
+        } else {
+          monthDates.push('');
+        }
+      }
+      return [
+        c.order,
+        c.name,
+        c.accountNo,
+        c.phone,
+        cur(c.monthlyAmount),
+        c.dueDay,
+        formatDateShort(c.startDate),
+        formatDateShort(s.maturityDate),
+        `${s.paidCount}/60`,
+        cur(s.totalPending),
+        ...monthDates
+      ];
+    });
+    const s5Rows = [
+      [{ v: `60-Month Collection Dates — All Clients (M1–M60)`, s: 1 }],
+      [{ v: `Generated: ${formatDateShort(todayStr())}   |   All ${sortedClients.length} clients • Full 60-month tenure • Blank = unpaid`, s: 6 }],
+      [],
+      hdr([
+        'No', 'Client Name', 'Account No', 'Phone', 'Monthly RD', 'Due Day',
+        'Start Date', 'Maturity Date', 'Paid (of 60)', '60-Mo Pending',
+        ...monthHeaders
+      ]),
+      ...s5Data,
+      [
+        totText(''), totText('TOTAL / PAID COUNT'), totText(''), totText(''),
+        totCur(sumMonthlyRD), totText(''), totText(''), totText(''),
+        totText(`${sumTotalPaidMo}/${sortedClients.length * TENURE_MONTHS}`),
+        totCur(sumCAllPend),
+        ...monthPaidCounts.map((cnt) => ({ v: cnt, s: 4 }))
+      ]
+    ];
+    const s5Widths = [6, 22, 12, 14, 12, 8, 14, 14, 12, 14, ...Array(TENURE_MONTHS).fill(13)];
+
     const bytes = buildXlsxBytes([
       { name: 'Yearly Summary', rows: s1Rows, widths: [24, 15, 15, 14, 14, 15, 18, 10] },
       { name: 'Client Statements', rows: s2Rows, widths: [6, 22, 12, 14, 12, 8, 13, 13, 15, 13, 14, 10, 12, 16, 15, 15, 18] },
       { name: 'Date-Wise Register', rows: s3Rows, widths: [18, 14, 14, 14, 14, 15, 16, 10] },
-      { name: 'All Entries', rows: s4Rows, widths: [15, 9, 22, 12, 10, 16, 10, 15, 14, 16, 28] }
+      { name: 'All Entries', rows: s4Rows, widths: [15, 9, 22, 12, 10, 16, 10, 15, 14, 16, 28] },
+      { name: '60-Mo Collection Dates', rows: s5Rows, widths: s5Widths }
     ]);
 
     const fname = `RD-Statement-${fileLabel}.xlsx`;
