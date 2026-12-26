@@ -24,8 +24,10 @@ An offline-first **Android mobile app** built to track **60-month Recurring Depo
 - **Android Mobile Ready & Offline**:
   - Material 3 mobile layout, bottom navigation, touch-friendly controls, Dark Mode toggle, and **Undo** toast after payments.
   - Works offline via Service Worker (`sw.js`) and saves data locally on your device.
-- **Yearly Excel Statement Backup (`.xlsx`)**: Multi-sheet Excel workbook for any **Calendar Year (Jan–Dec)**, **Financial Year (Apr–Mar)**, or **All Years Combined** with 5 formatted sheets: `Yearly Summary`, `Client Statements`, `Date-Wise Register`, `All Entries`, and `60-Mo Collection Dates` (all clients × M1–M60 collection dates).
-- **One-tap CSV Exports** (Monthly GPay/Cash, Client Summary, Full 60-Month Ledger, Individual Passbook), **JSON Backup / Restore**, and **WhatsApp Reminder / Receipt** text sharing.
+- **Yearly Excel Statement Backup (`.xlsx`)**: Multi-sheet Excel workbook for any **Calendar Year (Jan–Dec)**, **Financial Year (Apr–Mar)**, or **All Years Combined** with 6 formatted sheets: `Yearly Summary`, `Client Statements`, `Date-Wise Register`, `All Entries`, `60-Mo Collection Dates` (all clients × M1–M60 collection dates), and `Passbook Grid` (4×15 color-coded M1–M60 passbook cards for every client).
+- **Individual Client Passbook Excel (`.xlsx`)**: Download a 2-sheet `.xlsx` per client (`Passbook Grid` in a 4×15 color-coded card layout matching the app screen + `Installment Details`).
+- **Export & Import Website Data (JSON)**: Save all clients, 60-month payment records, theme, and app preferences into a single `.json` file (`RD-Collect-Website-Data-YYYY-MM-DD.json`) to transfer across phones/browsers or restore anytime (supports both v1 and v2 backup files).
+- **One-tap CSV Exports** (Monthly GPay/Cash, Client Summary, Full 60-Month Ledger, Individual Passbook), and **WhatsApp Reminder / Receipt** text sharing.
 
 ## Use on Android Mobile — NO Server Needed (Recommended)
 1. Copy the single self-contained file **[`RD-Collect-60-Standalone.html`](./RD-Collect-60-Standalone.html)** (~194 KB) to your Android phone via **WhatsApp, USB cable, Bluetooth, or Google Drive**.

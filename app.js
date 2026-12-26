@@ -19,7 +19,8 @@
     clients: [],
     theme: 'light',
     tipDismissed: false,
-    nextSeq: 51
+    nextSeq: 51,
+    lastBackupAt: ''
   };
 
   let ui = {
@@ -194,11 +195,26 @@
   }
 
   /* -------------------- Persistence -------------------- */
+  function normalizeClient(c, idx) {
+    return {
+      id: (c && c.id) ? String(c.id) : uid(),
+      order: Number(c && c.order) || (idx + 1),
+      name: String((c && c.name) || `Client ${pad2(idx + 1)}`),
+      accountNo: String((c && c.accountNo) || ''),
+      phone: String((c && c.phone) || ''),
+      monthlyAmount: Math.max(0, Number(c && c.monthlyAmount) || 0),
+      dueDay: Math.max(1, Math.min(31, Number(c && c.dueDay) || 1)),
+      startDate: (c && c.startDate) ? String(c.startDate) : todayStr(),
+      notes: String((c && c.notes) || ''),
+      payments: (c && c.payments && typeof c.payments === 'object' && !Array.isArray(c.payments)) ? c.payments : {}
+    };
+  }
+
   function saveState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (err) {
-      showToast('Storage full or blocked. Please export a JSON backup!');
+      showToast('Storage full or blocked. Please export website data!');
     }
   }
 
@@ -209,21 +225,11 @@
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.clients)) {
           state = {
-            clients: parsed.clients.map((c, idx) => ({
-              id: c.id || uid(),
-              order: Number(c.order) || (idx + 1),
-              name: String(c.name || `Client ${pad2(idx + 1)}`),
-              accountNo: String(c.accountNo || ''),
-              phone: String(c.phone || ''),
-              monthlyAmount: Math.max(0, Number(c.monthlyAmount) || 0),
-              dueDay: Math.max(1, Math.min(31, Number(c.dueDay) || 1)),
-              startDate: c.startDate || todayStr(),
-              notes: String(c.notes || ''),
-              payments: (c.payments && typeof c.payments === 'object') ? c.payments : {}
-            })),
+            clients: parsed.clients.map((c, idx) => normalizeClient(c, idx)),
             theme: parsed.theme === 'dark' ? 'dark' : 'light',
             tipDismissed: Boolean(parsed.tipDismissed),
-            nextSeq: Number(parsed.nextSeq) || (parsed.clients.length + 1)
+            nextSeq: Number(parsed.nextSeq) || (parsed.clients.length + 1),
+            lastBackupAt: parsed.lastBackupAt ? String(parsed.lastBackupAt) : ''
           };
           return;
         }
@@ -235,7 +241,8 @@
       clients: createDefault50Clients(),
       theme: 'light',
       tipDismissed: false,
-      nextSeq: 51
+      nextSeq: 51,
+      lastBackupAt: ''
     };
     saveState();
   }
@@ -1223,9 +1230,9 @@
         <div class="excel-box">
           <div class="excel-box-head">
             <span class="excel-box-title">Yearly Excel Statement</span>
-            <span class="excel-badge">5-Sheet .xlsx</span>
+            <span class="excel-badge">6-Sheet .xlsx</span>
           </div>
-          <p class="excel-sub">Includes Yearly Summary, Client Statements, Date-Wise Register, All Entries &amp; 60-Mo Collection Dates (all clients, M1–M60).</p>
+          <p class="excel-sub">Includes Yearly Summary, Client Statements, Date-Wise Register, All Entries, 60-Mo Collection Dates &amp; Passbook Grid (4×15 color-coded cards).</p>
           <div class="excel-controls">
             <select id="excel-year-mode" class="excel-select" aria-label="Year type">
               <option value="cal" ${ui.excelYearMode === 'cal' ? 'selected' : ''}>Calendar (Jan–Dec)</option>
@@ -1239,12 +1246,21 @@
             Download Yearly Excel (.xlsx)
           </button>
         </div>
+        <div class="excel-box">
+          <div class="excel-box-head">
+            <span class="excel-box-title" style="color:var(--primary)">Website Data (Export &amp; Import)</span>
+            <span class="excel-badge" style="background:var(--primary-soft);color:var(--primary-soft-text)">Full JSON</span>
+          </div>
+          <p class="excel-sub">Save all website data (clients, 60-month payments, settings &amp; theme) to transfer between phone/PC or restore anytime.${state.lastBackupAt ? `<br><strong>Last exported:</strong> ${esc(formatDateShort(state.lastBackupAt.slice(0, 10)))}` : ''}</p>
+          <div class="excel-controls">
+            <button class="btn btn-primary btn-sm" id="sum-backup-json">Export Website Data</button>
+            <button class="btn btn-outline btn-sm" id="sum-restore-json">Import Website Data</button>
+          </div>
+        </div>
         <div class="action-stack">
           <button class="btn btn-outline btn-block" id="sum-export-monthly">Export Monthly GPay/Cash Report (CSV)</button>
           <button class="btn btn-outline btn-block" id="sum-export-csv">Export Client Summary (CSV / Excel)</button>
           <button class="btn btn-outline btn-block" id="sum-export-ledger">Export Full Payment Ledger (CSV)</button>
-          <button class="btn btn-outline btn-block" id="sum-backup-json">Download Backup File (JSON)</button>
-          <button class="btn btn-outline btn-block" id="sum-restore-json">Restore From Backup (JSON)</button>
         </div>
       </div>
 
@@ -1425,8 +1441,9 @@
         <button class="btn btn-soft btn-sm" id="det-bulk-pay" ${s.isCompleted ? 'disabled style="opacity:0.5"' : ''}>
           ★ Yearly / Bulk Pay
         </button>
+        <button class="btn btn-primary btn-sm" id="det-export-xlsx" style="background:var(--paid);border-color:var(--paid)">Passbook Excel (.xlsx)</button>
         <button class="btn btn-outline btn-sm" id="det-export-csv">Export Passbook CSV</button>
-        <button class="btn btn-outline btn-sm" id="det-copy-wa">Copy WhatsApp Text</button>
+        <button class="btn btn-outline btn-sm" id="det-copy-wa" style="grid-column:1 / -1">Copy WhatsApp Text</button>
       </div>
 
       <div class="passbook-card">
@@ -1446,6 +1463,7 @@
       if (s.nextUnpaidMonth) openPaymentSheet(client.id, s.nextUnpaidMonth);
     });
     document.getElementById('det-bulk-pay').addEventListener('click', () => openBulkPaySheet(client.id));
+    document.getElementById('det-export-xlsx').addEventListener('click', () => exportSingleClientExcel(client));
     document.getElementById('det-export-csv').addEventListener('click', () => exportSingleClientCSV(client));
     document.getElementById('det-copy-wa').addEventListener('click', () => copyWhatsAppText(client, s));
     const shareWaBtn = document.getElementById('det-share-wa');
@@ -1950,8 +1968,21 @@
 
   // Styles: 0=normal, 1=title(bold 14pt teal), 2=header(white bold teal fill),
   // 3=currency(#,##0), 4=total text(bold top border), 5=total currency(bold top border #,##0),
-  // 6=subtitle(muted italic), 7=bold label
-  function buildSheetXml(rows, colWidths) {
+  // 6=subtitle(muted italic), 7=bold label,
+  // 8=banner title(white bold 15pt teal fill), 9=banner sub(mint 10pt teal fill),
+  // 10=tile paid, 11=tile due, 12=tile overdue, 13=tile upcoming,
+  // 14=section heading, 15=legend paid, 16=legend due, 17=legend overdue, 18=legend upcoming,
+  // 19=kpi card, 20=footer meta strip
+  function buildSheetXml(rows, colWidths, opts) {
+    const o = opts || {};
+    const rowHeights = o.rowHeights || null;
+    const merges = (o.merges && o.merges.length) ? o.merges : null;
+    const sheetPrXml = o.fitToPage
+      ? `<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>`
+      : '';
+    const sheetViewsXml = o.hideGridlines
+      ? `<sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>`
+      : '';
     const colsXml = colWidths && colWidths.length
       ? `<cols>${colWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
       : '';
@@ -1962,10 +1993,25 @@
         let val = cell;
         let style = 0;
         let forceStr = false;
+        let runs = null;
         if (typeof cell === 'object' && !Array.isArray(cell)) {
           val = cell.v;
           style = cell.s || 0;
           forceStr = Boolean(cell.t === 's');
+          runs = Array.isArray(cell.r) ? cell.r : null;
+        }
+        if (runs) {
+          const runsXml = runs.map((run) => {
+            const rp = ['<rFont val="Calibri"/>'];
+            if (run.b) rp.push('<b/>');
+            if (run.color) rp.push(`<color rgb="${run.color}"/>`);
+            if (run.sz) rp.push(`<sz val="${run.sz}"/>`);
+            const textStr = String(run.t == null ? '' : run.t);
+            const escaped = xmlEsc(textStr).replace(/\r?\n/g, '&#10;');
+            const preserve = (/^\s|\s$|\n/.test(textStr)) ? ' xml:space="preserve"' : '';
+            return `<r><rPr>${rp.join('')}</rPr><t${preserve}>${escaped}</t></r>`;
+          }).join('');
+          return `<c r="${ref}" s="${style}" t="inlineStr"><is>${runsXml}</is></c>`;
         }
         if (val === null || val === undefined || val === '') {
           return style ? `<c r="${ref}" s="${style}"/>` : '';
@@ -1973,13 +2019,27 @@
         if (!forceStr && typeof val === 'number' && Number.isFinite(val)) {
           return `<c r="${ref}" s="${style}"><v>${val}</v></c>`;
         }
-        return `<c r="${ref}" s="${style}" t="inlineStr"><is><t>${xmlEsc(val)}</t></is></c>`;
+        const textStr = String(val);
+        const escaped = xmlEsc(textStr).replace(/\r?\n/g, '&#10;');
+        const preserve = (/^\s|\s$|\n/.test(textStr)) ? ' xml:space="preserve"' : '';
+        return `<c r="${ref}" s="${style}" t="inlineStr"><is><t${preserve}>${escaped}</t></is></c>`;
       }).join('');
-      return `<row r="${rIdx + 1}">${cells}</row>`;
+      const ht = rowHeights ? rowHeights[rIdx] : null;
+      const htAttr = ht ? ` ht="${ht}" customHeight="1"` : '';
+      return `<row r="${rIdx + 1}"${htAttr}>${cells}</row>`;
     }).join('');
+    const mergeXml = merges
+      ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`
+      : '';
+    const pageMarginsXml = o.fitToPage
+      ? `<pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/>`
+      : '';
+    const pageSetupXml = o.fitToPage
+      ? `<pageSetup orientation="${o.orientation || 'portrait'}" fitToWidth="1" fitToHeight="0"/>`
+      : '';
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
       + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
-      + `${colsXml}<sheetData>${rowsXml}</sheetData></worksheet>`;
+      + `${sheetPrXml}${sheetViewsXml}${colsXml}<sheetData>${rowsXml}</sheetData>${mergeXml}${pageMarginsXml}${pageSetupXml}</worksheet>`;
   }
 
   // Minimal CRC-32 + Store-only ZIP writer (100% standard OOXML .xlsx, zero libraries)
@@ -2080,7 +2140,7 @@
   function buildXlsxBytes(sheets) {
     const cleanSheets = sheets.map((s) => ({
       name: sanitizeSheetName(s.name),
-      xml: buildSheetXml(s.rows, s.widths)
+      xml: buildSheetXml(s.rows, s.widths, s.opts)
     }));
 
     const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
@@ -2112,25 +2172,46 @@
     const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
       + `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
       + `<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0"/></numFmts>`
-      + `<fonts count="5">`
-      + `<font><sz val="11"/><name val="Calibri"/><color rgb="FF0F1F1D"/></font>`
-      + `<font><b/><sz val="14"/><name val="Calibri"/><color rgb="FF0F766E"/></font>`
-      + `<font><b/><sz val="11"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font>`
-      + `<font><b/><sz val="11"/><name val="Calibri"/><color rgb="FF0F1F1D"/></font>`
-      + `<font><i/><sz val="10"/><name val="Calibri"/><color rgb="FF526662"/></font>`
+      + `<fonts count="16">`
+      + `<font><sz val="11"/><name val="Calibri"/><color rgb="FF0F1F1D"/></font>` // 0 normal
+      + `<font><b/><sz val="14"/><name val="Calibri"/><color rgb="FF0F766E"/></font>` // 1 title
+      + `<font><b/><sz val="11"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font>` // 2 header
+      + `<font><b/><sz val="11"/><name val="Calibri"/><color rgb="FF0F1F1D"/></font>` // 3 bold
+      + `<font><i/><sz val="10"/><name val="Calibri"/><color rgb="FF526662"/></font>` // 4 italic muted
+      + `<font><b/><sz val="15"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font>` // 5 banner title
+      + `<font><sz val="10"/><name val="Calibri"/><color rgb="FFD1FAE5"/></font>` // 6 banner sub
+      + `<font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF15803D"/></font>` // 7 paid
+      + `<font><b/><sz val="10"/><name val="Calibri"/><color rgb="FFB45309"/></font>` // 8 due
+      + `<font><b/><sz val="10"/><name val="Calibri"/><color rgb="FFB91C1C"/></font>` // 9 overdue
+      + `<font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF334E4A"/></font>` // 10 upcoming
+      + `<font><b/><sz val="13"/><name val="Calibri"/><color rgb="FF0F1F1D"/></font>` // 11 section heading
+      + `<font><b/><sz val="9.5"/><name val="Calibri"/><color rgb="FF15803D"/></font>` // 12 legend paid
+      + `<font><b/><sz val="9.5"/><name val="Calibri"/><color rgb="FFB45309"/></font>` // 13 legend due
+      + `<font><b/><sz val="9.5"/><name val="Calibri"/><color rgb="FFB91C1C"/></font>` // 14 legend overdue
+      + `<font><b/><sz val="9.5"/><name val="Calibri"/><color rgb="FF4A605C"/></font>` // 15 legend upcoming
       + `</fonts>`
-      + `<fills count="4">`
-      + `<fill><patternFill patternType="none"/></fill>`
-      + `<fill><patternFill patternType="gray125"/></fill>`
-      + `<fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/></patternFill></fill>`
-      + `<fill><patternFill patternType="solid"><fgColor rgb="FFE6F4F1"/></patternFill></fill>`
+      + `<fills count="9">`
+      + `<fill><patternFill patternType="none"/></fill>` // 0
+      + `<fill><patternFill patternType="gray125"/></fill>` // 1
+      + `<fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/></patternFill></fill>` // 2 teal header
+      + `<fill><patternFill patternType="solid"><fgColor rgb="FFE6F4F1"/></patternFill></fill>` // 3 total soft teal
+      + `<fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>` // 4 paid bg
+      + `<fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill>` // 5 due bg
+      + `<fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>` // 6 overdue bg
+      + `<fill><patternFill patternType="solid"><fgColor rgb="FFEEF2F1"/></patternFill></fill>` // 7 upcoming bg
+      + `<fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>` // 8 kpi card bg
       + `</fills>`
-      + `<borders count="2">`
-      + `<border><left/><right/><top/><bottom/><diagonal/></border>`
-      + `<border><left/><right/><top style="medium"><color rgb="FF0F766E"/></top><bottom style="thin"><color rgb="FF0F766E"/></bottom><diagonal/></border>`
+      + `<borders count="7">`
+      + `<border><left/><right/><top/><bottom/><diagonal/></border>` // 0 none
+      + `<border><left/><right/><top style="medium"><color rgb="FF0F766E"/></top><bottom style="thin"><color rgb="FF0F766E"/></bottom><diagonal/></border>` // 1 total
+      + `<border><left style="medium"><color rgb="FF86EFAC"/></left><right style="medium"><color rgb="FF86EFAC"/></right><top style="medium"><color rgb="FF86EFAC"/></top><bottom style="medium"><color rgb="FF86EFAC"/></bottom><diagonal/></border>` // 2 paid
+      + `<border><left style="medium"><color rgb="FFFCD34D"/></left><right style="medium"><color rgb="FFFCD34D"/></right><top style="medium"><color rgb="FFFCD34D"/></top><bottom style="medium"><color rgb="FFFCD34D"/></bottom><diagonal/></border>` // 3 due
+      + `<border><left style="medium"><color rgb="FFFCA5A5"/></left><right style="medium"><color rgb="FFFCA5A5"/></right><top style="medium"><color rgb="FFFCA5A5"/></top><bottom style="medium"><color rgb="FFFCA5A5"/></bottom><diagonal/></border>` // 4 overdue
+      + `<border><left style="thin"><color rgb="FFD1DDD9"/></left><right style="thin"><color rgb="FFD1DDD9"/></right><top style="thin"><color rgb="FFD1DDD9"/></top><bottom style="thin"><color rgb="FFD1DDD9"/></bottom><diagonal/></border>` // 5 upcoming
+      + `<border><left style="thin"><color rgb="FFE2E8F0"/></left><right style="thin"><color rgb="FFE2E8F0"/></right><top style="thin"><color rgb="FFE2E8F0"/></top><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/></border>` // 6 kpi box
       + `</borders>`
       + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
-      + `<cellXfs count="8">`
+      + `<cellXfs count="21">`
       + `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` // 0 normal
       + `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>` // 1 title
       + `<xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>` // 2 header
@@ -2139,6 +2220,19 @@
       + `<xf numFmtId="164" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>` // 5 total currency
       + `<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1"/>` // 6 subtitle
       + `<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>` // 7 bold label
+      + `<xf numFmtId="0" fontId="5" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` // 8 banner title
+      + `<xf numFmtId="0" fontId="6" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` // 9 banner sub
+      + `<xf numFmtId="0" fontId="7" fillId="4" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` // 10 tile paid
+      + `<xf numFmtId="0" fontId="8" fillId="5" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` // 11 tile due
+      + `<xf numFmtId="0" fontId="9" fillId="6" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` // 12 tile overdue
+      + `<xf numFmtId="0" fontId="10" fillId="7" borderId="5" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` // 13 tile upcoming
+      + `<xf numFmtId="0" fontId="11" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` // 14 section heading
+      + `<xf numFmtId="0" fontId="12" fillId="4" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` // 15 legend paid
+      + `<xf numFmtId="0" fontId="13" fillId="5" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` // 16 legend due
+      + `<xf numFmtId="0" fontId="14" fillId="6" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` // 17 legend overdue
+      + `<xf numFmtId="0" fontId="15" fillId="7" borderId="5" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` // 18 legend upcoming
+      + `<xf numFmtId="0" fontId="3" fillId="8" borderId="6" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` // 19 kpi card
+      + `<xf numFmtId="0" fontId="4" fillId="8" borderId="6" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` // 20 footer meta strip
       + `</cellXfs>`
       + `</styleSheet>`;
 
@@ -2193,6 +2287,194 @@
     });
     opts.push(`<option value="ALL" ${selected === 'ALL' ? 'selected' : ''}>All Years Combined</option>`);
     return opts.join('');
+  }
+
+  function buildPassbookTileCell(client, monthNum) {
+    const info = getInstallmentMeta(client, monthNum);
+    const sub = info.payment ? formatDateShort(info.payment.date).slice(0, 6) : formatYMShort(info.ym);
+    const tag = info.payment ? '✓ Paid' : info.status === 'overdue' ? 'Overdue' : info.status === 'due' ? 'Due' : 'Open';
+    const palette = {
+      paid: { s: 10, title: 'FF15803D', sub: 'FF166534', tag: 'FF15803D' },
+      due: { s: 11, title: 'FFB45309', sub: 'FF92400E', tag: 'FFB45309' },
+      overdue: { s: 12, title: 'FFB91C1C', sub: 'FF991B1B', tag: 'FFB91C1C' },
+      upcoming: { s: 13, title: 'FF0F1F1D', sub: 'FF526662', tag: 'FF0F1F1D' }
+    };
+    const p = palette[info.status] || palette.upcoming;
+    return {
+      s: p.s,
+      r: [
+        { t: `M${monthNum}\n`, b: true, sz: 11.5, color: p.title },
+        { t: `${sub}\n`, b: false, sz: 9.5, color: p.sub },
+        { t: tag, b: true, sz: 9.5, color: p.tag }
+      ]
+    };
+  }
+
+  function buildPassbookKpiCell(label, value, valueColor) {
+    return {
+      s: 19,
+      r: [
+        { t: `${label}\n`, b: false, sz: 8.5, color: 'FF526662' },
+        { t: value, b: true, sz: 10.5, color: valueColor || 'FF0F1F1D' }
+      ]
+    };
+  }
+
+  function buildPassbookGridSheet(clients, sheetName) {
+    const rows = [];
+    const rowHeights = [];
+    const merges = [];
+    const pushRow = (arr, h) => {
+      rows.push(arr);
+      rowHeights.push(h);
+    };
+
+    const bannerFill = () => [null, { v: '', s: 8 }, { v: '', s: 8 }, { v: '', s: 8 }, { v: '', s: 8 }, { v: '', s: 8 }, { v: '', s: 8 }];
+    const bannerSubFill = () => [null, { v: '', s: 9 }, { v: '', s: 9 }, { v: '', s: 9 }, { v: '', s: 9 }, { v: '', s: 9 }, { v: '', s: 9 }];
+    const footerFill = () => [null, { v: '', s: 20 }, { v: '', s: 20 }, { v: '', s: 20 }, { v: '', s: 20 }, { v: '', s: 20 }, { v: '', s: 20 }];
+
+    clients.forEach((client, idx) => {
+      if (idx > 0) {
+        pushRow([], 14);
+        pushRow([], 10);
+      }
+      const s = computeClientStats(client);
+      const rStart = rows.length + 1; // 1-based for mergeCells
+
+      // Teal header banner (matches app top bar)
+      const r1 = bannerFill();
+      r1[0] = { v: `  ${client.name}`, s: 8 };
+      pushRow(r1, 28);
+      merges.push(`A${rStart}:G${rStart}`);
+
+      const subText = `${client.accountNo ? client.accountNo + ' • ' : ''}60-Month RD Passbook`;
+      const r2 = bannerSubFill();
+      r2[0] = { v: `  ${subText}`, s: 9 };
+      pushRow(r2, 20);
+      merges.push(`A${rStart + 1}:G${rStart + 1}`);
+
+      pushRow([], 8);
+
+      // Summary KPI row aligned with 4 card columns
+      pushRow([
+        buildPassbookKpiCell('Monthly RD', formatINR(client.monthlyAmount), 'FF0F766E'),
+        null,
+        buildPassbookKpiCell('Paid Months', `${s.paidCount}/60 (${s.progressPct}%)`, 'FF15803D'),
+        null,
+        buildPassbookKpiCell('Collected', formatINR(s.totalCollected), 'FF15803D'),
+        null,
+        buildPassbookKpiCell('Pending (60 Mo)', formatINR(s.totalPending), s.totalPending === 0 ? 'FF15803D' : 'FFB91C1C')
+      ], 34);
+
+      pushRow([], 8);
+
+      // Passbook title & legend
+      pushRow([{ v: '60-Month Passbook', s: 14 }], 24);
+      merges.push(`A${rStart + 5}:G${rStart + 5}`);
+
+      pushRow([
+        { v: '● Paid', s: 15 },
+        null,
+        { v: '● Due', s: 16 },
+        null,
+        { v: '● Overdue', s: 17 },
+        null,
+        { v: '● Upcoming', s: 18 }
+      ], 22);
+
+      pushRow([], 9);
+
+      // 4 columns × 15 rows = M1..M60 card grid
+      for (let g = 0; g < 15; g++) {
+        const base = g * 4 + 1;
+        pushRow([
+          buildPassbookTileCell(client, base),
+          null,
+          buildPassbookTileCell(client, base + 1),
+          null,
+          buildPassbookTileCell(client, base + 2),
+          null,
+          buildPassbookTileCell(client, base + 3)
+        ], 50);
+        if (g < 14) {
+          pushRow([], 8);
+        }
+      }
+
+      pushRow([], 8);
+
+      // Footer metadata strip
+      const footRowNum = rows.length + 1;
+      const foot = footerFill();
+      foot[0] = {
+        v: `Due: ${ordinal(client.dueDay)} of month  •  Start: ${formatDateShort(client.startDate)}  •  Maturity: ${formatDateShort(s.maturityDate)}  •  Last Paid: ${s.lastCollectionDate ? formatDateShort(s.lastCollectionDate) : 'None yet'}`,
+        s: 20
+      };
+      pushRow(foot, 20);
+      merges.push(`A${footRowNum}:G${footRowNum}`);
+    });
+
+    return {
+      name: sheetName,
+      rows,
+      widths: [18, 2, 18, 2, 18, 2, 18],
+      opts: { merges, rowHeights, fitToPage: true, orientation: 'portrait', hideGridlines: true }
+    };
+  }
+
+  function exportSingleClientExcel(client) {
+    const s = computeClientStats(client);
+    const hdr = (arr) => arr.map((v) => ({ v, s: 2 }));
+    const cur = (n) => ({ v: Math.round(Number(n) || 0), s: 3 });
+    const totText = (v) => ({ v, s: 4 });
+    const totCur = (n) => ({ v: Math.round(Number(n) || 0), s: 5 });
+
+    const passbookSheet = buildPassbookGridSheet([client], 'Passbook Grid');
+
+    let sumPaid = 0;
+    let sumDisc = 0;
+    const detailRows = [];
+    for (let m = 1; m <= TENURE_MONTHS; m++) {
+      const info = getInstallmentMeta(client, m);
+      const paidAmt = info.payment ? (Number(info.payment.amount) || 0) : 0;
+      const discAmt = info.payment ? (Number(info.payment.discount) || 0) : 0;
+      sumPaid += paidAmt;
+      sumDisc += discAmt;
+      const statusLabel = info.payment ? 'Paid' : info.status === 'overdue' ? 'Overdue' : info.status === 'due' ? 'Due' : 'Upcoming';
+      detailRows.push([
+        `M${m}`,
+        formatYMFull(info.ym),
+        formatDateShort(info.dueDate),
+        statusLabel,
+        info.payment && info.payment.date ? formatDateShort(info.payment.date) : '',
+        info.payment ? cur(paidAmt) : cur(client.monthlyAmount),
+        info.payment ? cur(discAmt) : '',
+        info.payment ? normalizeMode(info.payment.mode) : '',
+        info.payment ? (info.payment.note || '') : ''
+      ]);
+    }
+
+    const detailsSheet = {
+      name: 'Installment Details',
+      rows: [
+        [{ v: `${client.name} — 60-Month RD Passbook Details`, s: 1 }],
+        [{ v: `${client.accountNo ? 'A/C: ' + client.accountNo + '   |   ' : ''}Monthly RD: ${formatINR(client.monthlyAmount)}   |   Paid: ${s.paidCount}/60   |   Pending: ${formatINR(s.totalPending)}`, s: 6 }],
+        [],
+        hdr(['Month #', 'RD Month', 'Due Date', 'Status', 'Collection Date', 'Amount (INR)', 'Discount (INR)', 'Mode', 'Note']),
+        ...detailRows,
+        [
+          totText('TOTAL'), totText('60 Months'), totText(''), totText(`${s.paidCount}/60 Paid`),
+          totText(''), totCur(sumPaid), totCur(sumDisc), totText(''), totText(`Pending: ${formatINR(s.totalPending)}`)
+        ]
+      ],
+      widths: [10, 16, 14, 11, 15, 14, 14, 10, 26]
+    };
+
+    const bytes = buildXlsxBytes([passbookSheet, detailsSheet]);
+    const safeName = client.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const fname = `RD-${safeName}-Passbook.xlsx`;
+    downloadBinaryFile(fname, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    showToast(`Downloaded ${fname}`);
   }
 
   function exportYearlyExcel(yearMode, yearKey) {
@@ -2464,12 +2746,15 @@
     ];
     const s5Widths = [6, 22, 12, 14, 12, 8, 14, 14, 12, 14, ...Array(TENURE_MONTHS).fill(13)];
 
+    const passbookGridSheet = buildPassbookGridSheet(sortedClients, 'Passbook Grid');
+
     const bytes = buildXlsxBytes([
       { name: 'Yearly Summary', rows: s1Rows, widths: [24, 15, 15, 14, 14, 15, 18, 10] },
       { name: 'Client Statements', rows: s2Rows, widths: [6, 22, 12, 14, 12, 8, 13, 13, 15, 13, 14, 10, 12, 16, 15, 15, 18] },
       { name: 'Date-Wise Register', rows: s3Rows, widths: [18, 14, 14, 14, 14, 15, 16, 10] },
       { name: 'All Entries', rows: s4Rows, widths: [15, 9, 22, 12, 10, 16, 10, 15, 14, 16, 28] },
-      { name: '60-Mo Collection Dates', rows: s5Rows, widths: s5Widths }
+      { name: '60-Mo Collection Dates', rows: s5Rows, widths: s5Widths },
+      passbookGridSheet
     ]);
 
     const fname = `RD-Statement-${fileLabel}.xlsx`;
@@ -2544,15 +2829,28 @@
   }
 
   function exportBackupJSON() {
+    const exportedAt = new Date().toISOString();
+    state.lastBackupAt = exportedAt;
+    saveState();
     const payload = {
       app: 'RD Collect 60',
-      exportedAt: new Date().toISOString(),
-      version: 1,
+      storageKey: STORAGE_KEY,
+      exportedAt,
+      version: 2,
+      theme: state.theme,
+      tipDismissed: Boolean(state.tipDismissed),
+      nextSeq: state.nextSeq,
       clients: state.clients,
-      nextSeq: state.nextSeq
+      settings: {
+        quickCollectMode: ui.quickCollectMode,
+        detailViewMode: ui.detailViewMode,
+        excelYearMode: ui.excelYearMode
+      }
     };
-    downloadFile(`RD-Collect-Backup-${todayStr()}.json`, JSON.stringify(payload, null, 2), 'application/json');
-    showToast('Backup JSON downloaded');
+    const fname = `RD-Collect-Website-Data-${todayStr()}.json`;
+    downloadFile(fname, JSON.stringify(payload, null, 2), 'application/json');
+    if (ui.activeTab === 'summary') renderSummaryTab();
+    showToast(`Exported ${fname}`);
   }
 
   function handleImportJSON(file) {
@@ -2560,25 +2858,48 @@
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result || ''));
-        if (!parsed || !Array.isArray(parsed.clients)) {
-          throw new Error('Invalid backup structure');
+        const parsed = JSON.parse(String(reader.result || '').replace(/^\uFEFF/, ''));
+        const source = (parsed && parsed.data && Array.isArray(parsed.data.clients)) ? parsed.data : parsed;
+        if (!source || !Array.isArray(source.clients)) {
+          throw new Error('Invalid website data structure');
         }
+        const normalizedClients = source.clients.map((c, idx) => normalizeClient(c, idx));
+        const paymentCount = normalizedClients.reduce((sum, c) => sum + Object.keys(c.payments || {}).length, 0);
+        const exportedDate = (parsed.exportedAt || source.exportedAt || '').slice(0, 10);
+        const dateNote = exportedDate ? ` Exported on ${formatDateShort(exportedDate)}.` : '';
+
         openConfirm(
-          'Restore Backup?',
-          `Load ${parsed.clients.length} client(s) from this backup file? Your current data will be replaced.`,
-          'Restore',
+          'Import Website Data?',
+          `Import ${normalizedClients.length} client(s) and ${paymentCount} payment record(s)?${dateNote} Your current website data will be replaced.`,
+          'Import',
           () => {
-            state.clients = parsed.clients;
-            state.nextSeq = Number(parsed.nextSeq) || (parsed.clients.length + 1);
+            state.clients = normalizedClients;
+            state.nextSeq = Number(source.nextSeq) || (normalizedClients.length + 1);
+            if (source.theme === 'dark' || source.theme === 'light') {
+              state.theme = source.theme;
+            }
+            if (typeof source.tipDismissed === 'boolean') {
+              state.tipDismissed = source.tipDismissed;
+            }
+            state.lastBackupAt = parsed.exportedAt || source.exportedAt || state.lastBackupAt || '';
+            if (source.settings && typeof source.settings === 'object') {
+              if (source.settings.quickCollectMode) ui.quickCollectMode = String(source.settings.quickCollectMode);
+              if (source.settings.detailViewMode === 'grid' || source.settings.detailViewMode === 'list') {
+                ui.detailViewMode = source.settings.detailViewMode;
+              }
+              if (source.settings.excelYearMode === 'cal' || source.settings.excelYearMode === 'fy') {
+                ui.excelYearMode = source.settings.excelYearMode;
+              }
+            }
             ui.selectedClientId = null;
+            applyTheme();
             saveState();
             switchTab('clients');
-            showToast(`Restored ${state.clients.length} clients`);
+            showToast(`Imported ${state.clients.length} client(s) & ${paymentCount} payment(s)`);
           }
         );
       } catch (_) {
-        showToast('Invalid JSON backup file');
+        showToast('Invalid website data JSON file');
       }
     };
     reader.readAsText(file);

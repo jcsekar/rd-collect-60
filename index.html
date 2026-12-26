@@ -430,7 +430,7 @@
         <li>The <strong>RD Collect</strong> icon will appear on your home screen and open full-screen like a native Android app — even <strong>offline</strong>!</li>
       </ol>
       <div class="install-note">
-        <strong>Tip:</strong> All data is stored privately on your phone. Use <strong>Export JSON Backup</strong> weekly from the Summary tab and save it to Google Drive or WhatsApp yourself so you never lose your records.
+        <strong>Tip:</strong> All data is stored privately on your phone. Use <strong>Export Website Data</strong> weekly from the Summary tab and save the JSON file to Google Drive or WhatsApp so you can import it on any device.
       </div>
       <div class="sheet-actions">
         <button type="button" class="btn btn-primary btn-block" data-close-sheet>Got It</button>
@@ -438,8 +438,8 @@
     </div>
   </div>
 
-  <!-- Hidden file input for JSON restore -->
-  <input id="input-import-json" type="file" accept="application/json,.json" class="hidden">
+  <!-- Hidden file input for website data JSON import -->
+  <input id="input-import-json" type="file" accept="application/json,.json,text/plain" class="hidden">
 
   <!-- Toast with Undo -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite">
