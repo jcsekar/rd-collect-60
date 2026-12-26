@@ -1,0 +1,2829 @@
+/* ============================================================
+   RD Collect 60 — Offline-First Android RD Collection Manager
+   60-month Recurring Deposit tracker for 50+ clients
+   ============================================================ */
+
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'rd_collect_60_v1';
+  const TENURE_MONTHS = 60;
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const MONTH_FULL = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  // Runtime UI state
+  let state = {
+    clients: [],
+    theme: 'light',
+    tipDismissed: false,
+    nextSeq: 51
+  };
+
+  let ui = {
+    activeTab: 'clients',
+    selectedClientId: null,
+    clientFilter: 'all',
+    clientSort: 'order',
+    searchQuery: '',
+    collectYM: '',
+    collectFilter: 'unpaid',
+    quickCollectDate: '',
+    quickCollectMode: 'Cash',
+    historyMode: 'day',
+    historyModeFilter: 'all',
+    historyDate: '',
+    historyMonth: '',
+    excelYearMode: 'cal', // 'cal' (Jan-Dec) | 'fy' (Apr-Mar)
+    excelYear: '',
+    detailViewMode: 'grid', // 'grid' | 'list'
+    confirmCallback: null,
+    deferredInstallPrompt: null,
+    undoAction: null,
+    toastTimer: null
+  };
+
+  /* -------------------- Date Helpers (Timezone-Safe) -------------------- */
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function todayStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function currentYM() {
+    const d = new Date();
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+  }
+
+  function parseYM(ym) {
+    const [y, m] = String(ym || currentYM()).split('-').map(Number);
+    return { y: y || new Date().getFullYear(), m: m || (new Date().getMonth() + 1) };
+  }
+
+  function daysInMonth(year, month1Based) {
+    return new Date(year, month1Based, 0).getDate();
+  }
+
+  function addMonths(ym, delta) {
+    const { y, m } = parseYM(ym);
+    const total = (y * 12 + (m - 1)) + delta;
+    const ny = Math.floor(total / 12);
+    const nm = (total % 12) + 1;
+    return `${ny}-${pad2(nm)}`;
+  }
+
+  function diffMonths(fromYM, toYM) {
+    const a = parseYM(fromYM);
+    const b = parseYM(toYM);
+    return (b.y - a.y) * 12 + (b.m - a.m);
+  }
+
+  function addDays(dateStr, delta) {
+    const [y, m, d] = String(dateStr || todayStr()).split('-').map(Number);
+    const dt = new Date(y, (m || 1) - 1, (d || 1) + delta);
+    return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+  }
+
+  function normalizeMode(mode) {
+    if (!mode) return 'Cash';
+    if (String(mode).toUpperCase() === 'UPI') return 'GPay';
+    if (String(mode).toLowerCase() === 'gpay') return 'GPay';
+    if (String(mode).toLowerCase() === 'cash') return 'Cash';
+    if (String(mode).toLowerCase() === 'bank') return 'Bank';
+    return 'Other';
+  }
+
+  function dueDateForMonth(ym, dueDay) {
+    const { y, m } = parseYM(ym);
+    const d = Math.max(1, Math.min(Number(dueDay) || 1, daysInMonth(y, m)));
+    return `${y}-${pad2(m)}-${pad2(d)}`;
+  }
+
+  function formatDateShort(dateStr) {
+    if (!dateStr) return '—';
+    const parts = dateStr.split('-').map(Number);
+    if (parts.length !== 3 || !parts[0]) return dateStr;
+    return `${pad2(parts[2])} ${MONTH_NAMES[parts[1] - 1]} ${parts[0]}`;
+  }
+
+  function formatYMShort(ym) {
+    const { y, m } = parseYM(ym);
+    return `${MONTH_NAMES[m - 1]} ${String(y).slice(-2)}`;
+  }
+
+  function formatYMFull(ym) {
+    const { y, m } = parseYM(ym);
+    return `${MONTH_FULL[m - 1]} ${y}`;
+  }
+
+  function formatINR(amount) {
+    const num = Math.round(Number(amount) || 0);
+    return '₹' + num.toLocaleString('en-IN');
+  }
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function csvCell(val) {
+    const s = String(val == null ? '' : val);
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+
+  function ordinal(n) {
+    const num = Number(n) || 1;
+    const mod100 = num % 100;
+    if (mod100 >= 11 && mod100 <= 13) return `${num}th`;
+    switch (num % 10) {
+      case 1: return `${num}st`;
+      case 2: return `${num}nd`;
+      case 3: return `${num}rd`;
+      default: return `${num}th`;
+    }
+  }
+
+  function uid() {
+    return 'c_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function vibrate(ms = 14) {
+    try {
+      if (navigator.vibrate) navigator.vibrate(ms);
+    } catch (_) { /* ignore */ }
+  }
+
+  function normalizePhoneForWA(phone) {
+    const digits = String(phone || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.length === 10) return '91' + digits;
+    return digits;
+  }
+
+  /* -------------------- Initial 50 Clients Generator -------------------- */
+  function createDefault50Clients() {
+    const sampleAmounts = [500, 1000, 1500, 2000, 2500, 3000, 5000, 750, 1200, 1000];
+    const sampleDueDays = [1, 5, 10, 15, 20, 25];
+    const startYM = currentYM();
+    const list = [];
+    for (let i = 1; i <= 50; i++) {
+      const dueDay = sampleDueDays[(i - 1) % sampleDueDays.length];
+      list.push({
+        id: `client_${pad2(i)}`,
+        order: i,
+        name: `Client ${pad2(i)}`,
+        accountNo: `RD-${String(i).padStart(3, '0')}`,
+        phone: '',
+        monthlyAmount: sampleAmounts[(i - 1) % sampleAmounts.length],
+        dueDay,
+        startDate: `${startYM}-${pad2(Math.min(dueDay, daysInMonth(parseYM(startYM).y, parseYM(startYM).m)))}`,
+        notes: '',
+        payments: {} // keyed by "1".."60": { date, amount, mode, note }
+      });
+    }
+    return list;
+  }
+
+  /* -------------------- Persistence -------------------- */
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (err) {
+      showToast('Storage full or blocked. Please export a JSON backup!');
+    }
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.clients)) {
+          state = {
+            clients: parsed.clients.map((c, idx) => ({
+              id: c.id || uid(),
+              order: Number(c.order) || (idx + 1),
+              name: String(c.name || `Client ${pad2(idx + 1)}`),
+              accountNo: String(c.accountNo || ''),
+              phone: String(c.phone || ''),
+              monthlyAmount: Math.max(0, Number(c.monthlyAmount) || 0),
+              dueDay: Math.max(1, Math.min(31, Number(c.dueDay) || 1)),
+              startDate: c.startDate || todayStr(),
+              notes: String(c.notes || ''),
+              payments: (c.payments && typeof c.payments === 'object') ? c.payments : {}
+            })),
+            theme: parsed.theme === 'dark' ? 'dark' : 'light',
+            tipDismissed: Boolean(parsed.tipDismissed),
+            nextSeq: Number(parsed.nextSeq) || (parsed.clients.length + 1)
+          };
+          return;
+        }
+      }
+    } catch (_) {
+      // fallback to fresh seed
+    }
+    state = {
+      clients: createDefault50Clients(),
+      theme: 'light',
+      tipDismissed: false,
+      nextSeq: 51
+    };
+    saveState();
+  }
+
+  /* -------------------- RD Ledger Calculations -------------------- */
+  function getClientStartYM(client) {
+    return String(client.startDate || todayStr()).slice(0, 7);
+  }
+
+  function getInstallmentMeta(client, monthNum) {
+    const startYM = getClientStartYM(client);
+    const ym = addMonths(startYM, monthNum - 1);
+    const dueDate = dueDateForMonth(ym, client.dueDay);
+    const payment = client.payments && client.payments[String(monthNum)] ? client.payments[String(monthNum)] : null;
+    const today = todayStr();
+    let status = 'upcoming';
+    if (payment) {
+      status = 'paid';
+    } else if (dueDate < today) {
+      status = 'overdue';
+    } else if (dueDate === today) {
+      status = 'due';
+    } else if (ym === currentYM()) {
+      status = 'due';
+    }
+    return { monthNum, ym, dueDate, payment, status };
+  }
+
+  function computeClientStats(client, refYM = currentYM()) {
+    const today = todayStr();
+    const startYM = getClientStartYM(client);
+    const totalTarget = (Number(client.monthlyAmount) || 0) * TENURE_MONTHS;
+
+    let paidCount = 0;
+    let totalCollected = 0;
+    let totalDiscount = 0;
+    let overdueCount = 0;
+    let dueTodayOrOverdueCount = 0;
+    let dueNowAmount = 0;
+    let lastCollectionDate = '';
+    let nextUnpaidMonth = null;
+
+    for (let m = 1; m <= TENURE_MONTHS; m++) {
+      const p = client.payments && client.payments[String(m)];
+      if (p) {
+        paidCount++;
+        totalCollected += Number(p.amount) || 0;
+        totalDiscount += Number(p.discount) || 0;
+        if (p.date && p.date > lastCollectionDate) {
+          lastCollectionDate = p.date;
+        }
+      } else {
+        if (nextUnpaidMonth === null) nextUnpaidMonth = m;
+        const ym = addMonths(startYM, m - 1);
+        const dueDate = dueDateForMonth(ym, client.dueDay);
+        if (dueDate < today) {
+          overdueCount++;
+          dueTodayOrOverdueCount++;
+          dueNowAmount += Number(client.monthlyAmount) || 0;
+        } else if (dueDate === today || ym === currentYM()) {
+          dueTodayOrOverdueCount++;
+          dueNowAmount += Number(client.monthlyAmount) || 0;
+        }
+      }
+    }
+
+    const totalCredited = totalCollected + totalDiscount;
+    const totalPending = Math.max(0, totalTarget - totalCredited);
+    const progressPct = Math.min(100, Math.round((paidCount / TENURE_MONTHS) * 100));
+    const maturityYM = addMonths(startYM, TENURE_MONTHS - 1);
+    const maturityDate = dueDateForMonth(maturityYM, client.dueDay);
+
+    // Month index for refYM (1..60 if active in that month)
+    const refOffset = diffMonths(startYM, refYM) + 1;
+    const refMonthNum = (refOffset >= 1 && refOffset <= TENURE_MONTHS) ? refOffset : null;
+    const refPayment = refMonthNum ? (client.payments[String(refMonthNum)] || null) : null;
+    const refDueDate = refMonthNum ? dueDateForMonth(refYM, client.dueDay) : null;
+
+    const currentOffset = diffMonths(startYM, currentYM()) + 1;
+    const currentMonthNum = (currentOffset >= 1 && currentOffset <= TENURE_MONTHS) ? currentOffset : null;
+    const paidThisMonth = currentMonthNum ? Boolean(client.payments[String(currentMonthNum)]) : false;
+
+    return {
+      totalTarget,
+      totalCollected,
+      totalDiscount,
+      totalCredited,
+      totalPending,
+      paidCount,
+      remainingMonths: TENURE_MONTHS - paidCount,
+      overdueCount,
+      dueTodayOrOverdueCount,
+      dueNowAmount,
+      lastCollectionDate,
+      nextUnpaidMonth,
+      progressPct,
+      maturityYM,
+      maturityDate,
+      refMonthNum,
+      refPayment,
+      refDueDate,
+      currentMonthNum,
+      paidThisMonth,
+      isCompleted: paidCount >= TENURE_MONTHS
+    };
+  }
+
+  function computePortfolioStats() {
+    const curYM = currentYM();
+    const today = todayStr();
+    let totalTarget = 0;
+    let totalCollected = 0;
+    let totalDiscount = 0;
+    let totalPending = 0;
+    let totalDueNow = 0;
+    let monthlyExpected = 0;
+    let collectedThisMonth = 0;
+    let collectedToday = 0;
+    let dueClientsCount = 0;
+    let overdueClientsCount = 0;
+    let paidThisMonthCount = 0;
+    let completedCount = 0;
+    let modeTotals = { GPay: 0, Cash: 0, Bank: 0, Other: 0 };
+    let dueDayCounts = { '1–5': 0, '6–10': 0, '11–15': 0, '16–20': 0, '21–25': 0, '26–31': 0 };
+    const monthlyMap = {}; // ym -> { ym, gpay, cash, bank, other, discount, total, count }
+
+    for (const c of state.clients) {
+      const s = computeClientStats(c, curYM);
+      totalTarget += s.totalTarget;
+      totalCollected += s.totalCollected;
+      totalDiscount += s.totalDiscount;
+      totalPending += s.totalPending;
+      totalDueNow += s.dueNowAmount;
+      if (!s.isCompleted) monthlyExpected += Number(c.monthlyAmount) || 0;
+      if (s.dueTodayOrOverdueCount > 0) dueClientsCount++;
+      if (s.overdueCount > 0) overdueClientsCount++;
+      if (s.paidThisMonth) paidThisMonthCount++;
+      if (s.isCompleted) completedCount++;
+
+      const d = Number(c.dueDay) || 1;
+      if (d <= 5) dueDayCounts['1–5']++;
+      else if (d <= 10) dueDayCounts['6–10']++;
+      else if (d <= 15) dueDayCounts['11–15']++;
+      else if (d <= 20) dueDayCounts['16–20']++;
+      else if (d <= 25) dueDayCounts['21–25']++;
+      else dueDayCounts['26–31']++;
+
+      for (const key of Object.keys(c.payments || {})) {
+        const p = c.payments[key];
+        const amt = Number(p.amount) || 0;
+        const disc = Number(p.discount) || 0;
+        const mode = normalizeMode(p.mode);
+        modeTotals[mode] += amt;
+        const pDate = p.date || '';
+        const pYM = pDate.slice(0, 7);
+        if (pDate === today) collectedToday += amt;
+        if (pYM === curYM) collectedThisMonth += amt;
+        if (pYM) {
+          if (!monthlyMap[pYM]) {
+            monthlyMap[pYM] = { ym: pYM, gpay: 0, cash: 0, bank: 0, other: 0, discount: 0, total: 0, count: 0 };
+          }
+          const row = monthlyMap[pYM];
+          if (mode === 'GPay') row.gpay += amt;
+          else if (mode === 'Cash') row.cash += amt;
+          else if (mode === 'Bank') row.bank += amt;
+          else row.other += amt;
+          row.discount += disc;
+          row.total += amt;
+          row.count++;
+        }
+      }
+    }
+
+    const monthlyBreakdown = Object.values(monthlyMap).sort((a, b) => b.ym.localeCompare(a.ym));
+
+    return {
+      clientCount: state.clients.length,
+      totalTarget,
+      totalCollected,
+      totalDiscount,
+      totalPending,
+      totalDueNow,
+      monthlyExpected,
+      collectedThisMonth,
+      collectedToday,
+      dueClientsCount,
+      overdueClientsCount,
+      paidThisMonthCount,
+      completedCount,
+      modeTotals,
+      dueDayCounts,
+      monthlyBreakdown
+    };
+  }
+
+  /* -------------------- Theme -------------------- */
+  function applyTheme() {
+    document.documentElement.setAttribute('data-theme', state.theme);
+    const meta = document.getElementById('meta-theme-color');
+    if (meta) meta.setAttribute('content', state.theme === 'dark' ? '#102623' : '#0f766e');
+    const moon = document.getElementById('icon-moon');
+    const sun = document.getElementById('icon-sun');
+    if (moon && sun) {
+      moon.classList.toggle('hidden', state.theme === 'dark');
+      sun.classList.toggle('hidden', state.theme !== 'dark');
+    }
+  }
+
+  function toggleTheme() {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    applyTheme();
+    saveState();
+  }
+
+  /* -------------------- Toast & Undo -------------------- */
+  function showToast(msg, undoFn = null) {
+    const el = document.getElementById('toast');
+    const msgEl = document.getElementById('toast-msg');
+    const undoBtn = document.getElementById('toast-undo');
+    msgEl.textContent = msg;
+    ui.undoAction = undoFn;
+    undoBtn.classList.toggle('hidden', !undoFn);
+    el.classList.remove('hidden');
+    clearTimeout(ui.toastTimer);
+    ui.toastTimer = setTimeout(() => {
+      el.classList.add('hidden');
+      ui.undoAction = null;
+    }, undoFn ? 4500 : 2800);
+  }
+
+  /* -------------------- Navigation & Rendering -------------------- */
+  function switchTab(tab) {
+    ui.selectedClientId = null;
+    ui.activeTab = tab;
+    renderAll();
+    document.getElementById('main-content').scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function openClientDetail(clientId) {
+    ui.selectedClientId = clientId;
+    renderAll();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function renderTopBar() {
+    const title = document.getElementById('page-title');
+    const sub = document.getElementById('page-subtitle');
+    const backBtn = document.getElementById('btn-back');
+    const fab = document.getElementById('fab-add');
+    const renameBtn = document.getElementById('btn-quick-rename');
+
+    if (ui.selectedClientId) {
+      const c = state.clients.find((x) => x.id === ui.selectedClientId);
+      backBtn.classList.remove('hidden');
+      renameBtn.classList.add('hidden');
+      fab.classList.add('hidden');
+      title.textContent = c ? c.name : 'Client Passbook';
+      sub.textContent = c ? `${c.accountNo ? c.accountNo + ' • ' : ''}60-Month RD Passbook` : '';
+      return;
+    }
+
+    backBtn.classList.add('hidden');
+    renameBtn.classList.remove('hidden');
+    fab.classList.toggle('hidden', ui.activeTab !== 'clients');
+
+    if (ui.activeTab === 'clients') {
+      title.textContent = 'RD Collect 60';
+      sub.textContent = `${state.clients.length} clients • 60-month tenure`;
+    } else if (ui.activeTab === 'collect') {
+      title.textContent = 'Monthly Collection';
+      sub.textContent = `${formatYMFull(ui.collectYM)} checklist`;
+    } else if (ui.activeTab === 'history') {
+      title.textContent = 'Collection Register';
+      sub.textContent = 'Date-wise payment history';
+    } else {
+      title.textContent = 'Summary & Backup';
+      sub.textContent = 'Portfolio overview & settings';
+    }
+  }
+
+  function renderNav() {
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.classList.toggle('active', !ui.selectedClientId && btn.dataset.tab === ui.activeTab);
+    });
+    document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+    if (ui.selectedClientId) {
+      document.getElementById('view-detail').classList.add('active');
+    } else {
+      document.getElementById(`view-${ui.activeTab}`).classList.add('active');
+    }
+  }
+
+  function renderAll() {
+    renderTopBar();
+    renderNav();
+    if (ui.selectedClientId) {
+      renderClientDetail(ui.selectedClientId);
+    } else if (ui.activeTab === 'clients') {
+      renderClientsTab();
+    } else if (ui.activeTab === 'collect') {
+      renderCollectTab();
+    } else if (ui.activeTab === 'history') {
+      renderHistoryTab();
+    } else if (ui.activeTab === 'summary') {
+      renderSummaryTab();
+    }
+  }
+
+  /* -------------------- TAB 1: CLIENTS -------------------- */
+  function renderClientsTab() {
+    const p = computePortfolioStats();
+    document.getElementById('hero-summary').innerHTML = `
+      <div class="hero-top">
+        <div>
+          <div class="hero-label">Total Pending (60-Mo)</div>
+          <div class="hero-amount tabular">${formatINR(p.totalPending)}</div>
+        </div>
+        <div class="hero-badge tabular">${p.clientCount} Clients</div>
+      </div>
+      <div class="hero-grid">
+        <div>
+          <div class="hero-stat-label">Collected Total</div>
+          <div class="hero-stat-val tabular">${formatINR(p.totalCollected)}</div>
+        </div>
+        <div>
+          <div class="hero-stat-label">Due Now (${p.dueClientsCount})</div>
+          <div class="hero-stat-val tabular">${formatINR(p.totalDueNow)}</div>
+        </div>
+        <div>
+          <div class="hero-stat-label">Today</div>
+          <div class="hero-stat-val tabular">${formatINR(p.collectedToday)}</div>
+        </div>
+      </div>
+    `;
+
+    // Tip banner
+    const tip = document.getElementById('setup-tip');
+    tip.classList.toggle('hidden', state.tipDismissed);
+    const tipStrong = tip.querySelector('strong');
+    if (tipStrong) {
+      tipStrong.textContent = `Ready for your ${p.clientCount} clients!`;
+    }
+
+    // Filter counts
+    const allStats = state.clients.map((c) => ({ client: c, stats: computeClientStats(c) }));
+    document.getElementById('cnt-all').textContent = allStats.length;
+    document.getElementById('cnt-due').textContent = allStats.filter((x) => x.stats.dueTodayOrOverdueCount > 0).length;
+    document.getElementById('cnt-pending').textContent = allStats.filter((x) => x.stats.totalPending > 0).length;
+    document.getElementById('cnt-paid').textContent = allStats.filter((x) => x.stats.paidThisMonth).length;
+    document.getElementById('cnt-done').textContent = allStats.filter((x) => x.stats.isCompleted).length;
+
+    // Apply search
+    const q = ui.searchQuery.trim().toLowerCase();
+    let list = allStats.filter(({ client, stats }) => {
+      if (q) {
+        const hay = `${client.order} ${client.name} ${client.accountNo} ${client.phone} ${client.notes}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (ui.clientFilter === 'due') return stats.dueTodayOrOverdueCount > 0;
+      if (ui.clientFilter === 'pending') return stats.totalPending > 0;
+      if (ui.clientFilter === 'paidMonth') return stats.paidThisMonth;
+      if (ui.clientFilter === 'completed') return stats.isCompleted;
+      return true;
+    });
+
+    // Apply sort
+    list.sort((a, b) => {
+      switch (ui.clientSort) {
+        case 'name': return a.client.name.localeCompare(b.client.name);
+        case 'dueDay': return (a.client.dueDay - b.client.dueDay) || (a.client.order - b.client.order);
+        case 'pendingDesc': return b.stats.totalPending - a.stats.totalPending;
+        case 'amountDesc': return b.client.monthlyAmount - a.client.monthlyAmount;
+        case 'overdueDesc': return (b.stats.overdueCount - a.stats.overdueCount) || (b.stats.dueNowAmount - a.stats.dueNowAmount);
+        default: return a.client.order - b.client.order;
+      }
+    });
+
+    const container = document.getElementById('clients-list');
+    if (list.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <h3>No matching clients</h3>
+          <p>${q ? 'Try a different search or clear the filter.' : 'Tap "+ Add Client" to create your first RD client.'}</p>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = list.map(({ client, stats }) => {
+      const cardCls = stats.overdueCount > 0
+        ? 'is-overdue'
+        : stats.dueTodayOrOverdueCount > 0
+          ? 'is-due'
+          : stats.paidThisMonth
+            ? 'is-paid-month'
+            : '';
+
+      let statusBadge = '';
+      if (stats.isCompleted) {
+        statusBadge = `<span class="status-pill paid">✓ 60/60 Done</span>`;
+      } else if (stats.overdueCount > 0) {
+        statusBadge = `<span class="status-pill overdue">${stats.overdueCount} Overdue</span>`;
+      } else if (stats.paidThisMonth) {
+        statusBadge = `<span class="status-pill paid">✓ Paid Mo</span>`;
+      } else if (stats.dueTodayOrOverdueCount > 0) {
+        statusBadge = `<span class="status-pill due">Due ${ordinal(client.dueDay)}</span>`;
+      } else {
+        statusBadge = `<span class="status-pill upcoming">Due ${ordinal(client.dueDay)}</span>`;
+      }
+
+      const lastText = stats.lastCollectionDate
+        ? `Last: ${formatDateShort(stats.lastCollectionDate)}`
+        : 'No collection yet';
+
+      const quickBtn = stats.isCompleted
+        ? `<span class="status-pill paid">Matured</span>`
+        : `<button class="btn btn-primary btn-xs" data-quick-collect="${esc(client.id)}" data-month="${stats.nextUnpaidMonth}">
+             Collect M${stats.nextUnpaidMonth}
+           </button>`;
+
+      return `
+        <article class="client-card ${cardCls}" data-open-client="${esc(client.id)}">
+          <div class="cc-top">
+            <div class="cc-avatar tabular">${pad2(client.order)}</div>
+            <div class="cc-info">
+              <div class="cc-name">${esc(client.name)}</div>
+              <div class="cc-meta">
+                ${client.accountNo ? `<span>${esc(client.accountNo)}</span> •` : ''}
+                <span>Due ${ordinal(client.dueDay)}</span>
+                ${statusBadge}
+              </div>
+            </div>
+            <div class="cc-amount-box">
+              <div class="cc-monthly tabular">${formatINR(client.monthlyAmount)}</div>
+              <div class="cc-per-mo">per month</div>
+            </div>
+          </div>
+
+          <div class="cc-progress-wrap">
+            <div class="progress-track">
+              <div class="progress-fill ${stats.isCompleted ? 'done' : ''}" style="width:${stats.progressPct}%"></div>
+            </div>
+            <div class="cc-progress-labels tabular">
+              <span>${stats.paidCount} / ${TENURE_MONTHS} mo paid (${stats.progressPct}%)</span>
+              <span>${esc(lastText)}</span>
+            </div>
+          </div>
+
+          <div class="cc-bottom">
+            <div class="cc-pending-block">
+              <div class="cc-pending-label">Total Pending (60 Mo)</div>
+              <div class="cc-pending-val tabular ${stats.totalPending === 0 ? 'zero' : ''}">${formatINR(stats.totalPending)}</div>
+            </div>
+            <div class="cc-actions">
+              ${quickBtn}
+            </div>
+          </div>
+        </article>
+      `;
+    }).join('');
+  }
+
+  /* -------------------- TAB 2: COLLECT (MONTHLY CHECKLIST) -------------------- */
+  function renderCollectTab() {
+    document.getElementById('collect-month-label').textContent = formatYMFull(ui.collectYM);
+    document.getElementById('quick-collect-date').value = ui.quickCollectDate;
+    document.querySelectorAll('#quick-mode-toggle .qmt-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.qmode === ui.quickCollectMode);
+    });
+
+    const today = todayStr();
+    const rows = [];
+    let totalDueAmt = 0;
+    let totalCollectedAmt = 0;
+    let totalDiscAmt = 0;
+    let gpayAmt = 0;
+    let gpayCount = 0;
+    let cashAmt = 0;
+    let cashCount = 0;
+    let otherAmt = 0;
+    let paidCount = 0;
+    let unpaidCount = 0;
+
+    for (const c of state.clients) {
+      const s = computeClientStats(c, ui.collectYM);
+      if (!s.refMonthNum) continue; // not active in selected month
+      const isPaid = Boolean(s.refPayment);
+      const mode = isPaid ? normalizeMode(s.refPayment.mode) : null;
+      const dueDate = s.refDueDate;
+      const isOverdueOrToday = !isPaid && dueDate <= today;
+      totalDueAmt += Number(c.monthlyAmount) || 0;
+      if (isPaid) {
+        paidCount++;
+        const amt = Number(s.refPayment.amount) || 0;
+        const disc = Number(s.refPayment.discount) || 0;
+        totalCollectedAmt += amt;
+        totalDiscAmt += disc;
+        if (mode === 'GPay') { gpayAmt += amt; gpayCount++; }
+        else if (mode === 'Cash') { cashAmt += amt; cashCount++; }
+        else { otherAmt += amt; }
+      } else {
+        unpaidCount++;
+      }
+
+      if (ui.collectFilter === 'unpaid' && isPaid) continue;
+      if (ui.collectFilter === 'paid' && !isPaid) continue;
+      if (ui.collectFilter === 'gpay' && (!isPaid || mode !== 'GPay')) continue;
+      if (ui.collectFilter === 'cash' && (!isPaid || mode !== 'Cash')) continue;
+      if (ui.collectFilter === 'dueToday' && !isOverdueOrToday) continue;
+
+      rows.push({ client: c, stats: s, isPaid, mode, dueDate, isOverdueOrToday });
+    }
+
+    rows.sort((a, b) => (a.client.dueDay - b.client.dueDay) || (a.client.order - b.client.order));
+
+    const leftAmt = Math.max(0, totalDueAmt - totalCollectedAmt - totalDiscAmt);
+    document.getElementById('collect-summary').innerHTML = `
+      <div class="mini-kpi">
+        <div class="mini-kpi-label">Collected (${paidCount}/${paidCount + unpaidCount})</div>
+        <div class="mini-kpi-val tabular" style="color:var(--paid)">${formatINR(totalCollectedAmt)}</div>
+        <div class="mini-kpi-sub">${totalDiscAmt > 0 ? `Disc: ${formatINR(totalDiscAmt)}` : `for ${formatYMShort(ui.collectYM)}`}</div>
+      </div>
+      <div class="mini-kpi">
+        <div class="mini-kpi-label">Remaining (${unpaidCount} left)</div>
+        <div class="mini-kpi-val tabular" style="color:var(--due)">${formatINR(leftAmt)}</div>
+        <div class="mini-kpi-sub">Target ${formatINR(totalDueAmt)}</div>
+      </div>
+      <div class="split-card gpay">
+        <div class="split-label">GPay (${formatYMShort(ui.collectYM)})</div>
+        <div class="split-val tabular">${formatINR(gpayAmt)}</div>
+        <div class="split-sub">${gpayCount} payment(s)</div>
+      </div>
+      <div class="split-card cash">
+        <div class="split-label">Cash (${formatYMShort(ui.collectYM)})</div>
+        <div class="split-val tabular">${formatINR(cashAmt)}</div>
+        <div class="split-sub">${cashCount} payment(s)${otherAmt > 0 ? ` • Bank: ${formatINR(otherAmt)}` : ''}</div>
+      </div>
+    `;
+
+    const container = document.getElementById('collect-list');
+    if (rows.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <h3>Nothing to show here</h3>
+          <p>${ui.collectFilter === 'unpaid' ? 'All active clients have paid for this month!' : 'No client installments match this filter.'}</p>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = rows.map(({ client, stats, isPaid, mode, dueDate, isOverdueOrToday }) => {
+      const mNum = stats.refMonthNum;
+      const cls = isPaid ? 'paid' : (isOverdueOrToday && dueDate < today ? 'overdue' : '');
+      const discVal = isPaid ? (Number(stats.refPayment.discount) || 0) : 0;
+      const meta = isPaid
+        ? `<span class="status-pill paid">✓ ${formatDateShort(sDate(stats.refPayment))}</span>
+           <span class="status-pill mode-${esc(mode)}">${esc(mode)}</span>
+           ${discVal > 0 ? `<span class="status-pill disc-pill">-${formatINR(discVal)} disc</span>` : ''}
+           <span>M${mNum}/60</span>`
+        : `<span>Due: ${formatDateShort(dueDate)}</span>
+           <span>• M${mNum}/60</span>
+           ${dueDate < today ? '<span class="status-pill overdue">Overdue</span>' : dueDate === today ? '<span class="status-pill due">Today</span>' : ''}`;
+
+      const rightBtn = isPaid
+        ? `<button class="btn btn-paid-soft btn-xs" data-open-payment="${esc(client.id)}" data-month="${mNum}">Edit</button>`
+        : `<button class="btn btn-outline btn-xs" data-open-payment="${esc(client.id)}" data-month="${mNum}" title="Pick date & mode">More</button>
+           <button class="btn btn-primary btn-xs" data-instant-collect="${esc(client.id)}" data-month="${mNum}">${esc(ui.quickCollectMode)} ${formatINR(client.monthlyAmount)}</button>`;
+
+      return `
+        <div class="collect-row ${cls}">
+          <div class="collect-row-left" data-open-client="${esc(client.id)}">
+            <div class="collect-row-title">${pad2(client.order)}. ${esc(client.name)}</div>
+            <div class="collect-row-meta tabular">${meta}</div>
+          </div>
+          <div class="collect-row-actions">
+            ${rightBtn}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function sDate(p) {
+    return p && p.date ? p.date : '';
+  }
+
+  /* -------------------- TAB 3: HISTORY / REGISTER -------------------- */
+  function renderHistoryTab() {
+    document.querySelectorAll('[data-hmode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.hmode === ui.historyMode);
+    });
+    document.querySelectorAll('#history-mode-filters .chip').forEach((c) => {
+      c.classList.toggle('active', c.dataset.hmfilter === ui.historyModeFilter);
+    });
+    const wrap = document.getElementById('history-picker-wrap');
+    const dateInp = document.getElementById('history-date-input');
+    const monthInp = document.getElementById('history-month-input');
+
+    wrap.classList.toggle('hidden', ui.historyMode === 'all');
+    dateInp.classList.toggle('hidden', ui.historyMode !== 'day');
+    monthInp.classList.toggle('hidden', ui.historyMode !== 'month');
+    dateInp.value = ui.historyDate;
+    monthInp.value = ui.historyMonth;
+
+    // First collect all entries in selected time range (before mode filter) for accurate split totals
+    const periodEntries = [];
+    for (const c of state.clients) {
+      for (const [mKey, p] of Object.entries(c.payments || {})) {
+        const pDate = p.date || '';
+        if (ui.historyMode === 'day' && pDate !== ui.historyDate) continue;
+        if (ui.historyMode === 'month' && pDate.slice(0, 7) !== ui.historyMonth) continue;
+        periodEntries.push({
+          client: c,
+          monthNum: Number(mKey),
+          payment: p,
+          mode: normalizeMode(p.mode),
+          amount: Number(p.amount) || 0,
+          discount: Number(p.discount) || 0,
+          date: pDate
+        });
+      }
+    }
+
+    periodEntries.sort((a, b) => (b.date.localeCompare(a.date)) || (a.client.order - b.client.order) || (b.monthNum - a.monthNum));
+
+    let total = 0;
+    let gpay = 0;
+    let cash = 0;
+    let bank = 0;
+    let other = 0;
+    let discTotal = 0;
+    let gpayCount = 0;
+    let cashCount = 0;
+    for (const e of periodEntries) {
+      total += e.amount;
+      discTotal += e.discount;
+      if (e.mode === 'GPay') { gpay += e.amount; gpayCount++; }
+      else if (e.mode === 'Cash') { cash += e.amount; cashCount++; }
+      else if (e.mode === 'Bank') bank += e.amount;
+      else other += e.amount;
+    }
+
+    const label = ui.historyMode === 'day'
+      ? formatDateShort(ui.historyDate)
+      : ui.historyMode === 'month'
+        ? formatYMFull(ui.historyMonth)
+        : 'All Months';
+
+    document.getElementById('history-summary').innerHTML = `
+      <div class="hero-top">
+        <div>
+          <div class="hero-label">Total Net Collected • ${esc(label)}</div>
+          <div class="hero-amount tabular">${formatINR(total)}</div>
+        </div>
+        <div class="hero-badge tabular">${periodEntries.length} entries</div>
+      </div>
+      <div class="hero-grid">
+        <div>
+          <div class="hero-stat-label">GPay (${gpayCount})</div>
+          <div class="hero-stat-val tabular">${formatINR(gpay)}</div>
+        </div>
+        <div>
+          <div class="hero-stat-label">Cash (${cashCount})</div>
+          <div class="hero-stat-val tabular">${formatINR(cash)}</div>
+        </div>
+        <div>
+          <div class="hero-stat-label">${discTotal > 0 ? 'Discounts' : 'Bank / Other'}</div>
+          <div class="hero-stat-val tabular">${formatINR(discTotal > 0 ? discTotal : (bank + other))}</div>
+        </div>
+      </div>
+    `;
+
+    // Breakdown tables (Date-wise for By Month, Month-wise GPay vs Cash for All Months)
+    const breakdownEl = document.getElementById('history-breakdown');
+    if (ui.historyMode === 'month' && periodEntries.length > 0) {
+      const byDate = {};
+      for (const e of periodEntries) {
+        const dKey = e.date || 'No date';
+        if (!byDate[dKey]) byDate[dKey] = { date: dKey, gpay: 0, cash: 0, disc: 0, total: 0, count: 0 };
+        const row = byDate[dKey];
+        if (e.mode === 'GPay') row.gpay += e.amount;
+        else if (e.mode === 'Cash') row.cash += e.amount;
+        row.disc += e.discount;
+        row.total += e.amount;
+        row.count++;
+      }
+      const dateRows = Object.values(byDate).sort((a, b) => b.date.localeCompare(a.date));
+      breakdownEl.innerHTML = `
+        <div class="breakdown-card">
+          <h3 class="breakdown-title">
+            <span>Date-Wise Collection (${formatYMShort(ui.historyMonth)})</span>
+            <span style="font-size:11px;color:var(--text-muted);font-weight:600">Tap date to filter</span>
+          </h3>
+          <div class="bd-table-wrap">
+            <table class="bd-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>GPay</th>
+                  <th>Cash</th>
+                  ${discTotal > 0 ? '<th>Disc</th>' : ''}
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${dateRows.map((r) => `
+                  <tr class="bd-row-click" data-jump-date="${esc(r.date)}">
+                    <td><strong>${formatDateShort(r.date).slice(0, 6)}</strong> <span style="color:var(--text-muted);font-size:10.5px">(${r.count})</span></td>
+                    <td class="col-gpay">${r.gpay ? formatINR(r.gpay) : '—'}</td>
+                    <td class="col-cash">${r.cash ? formatINR(r.cash) : '—'}</td>
+                    ${discTotal > 0 ? `<td class="col-disc">${r.disc ? formatINR(r.disc) : '—'}</td>` : ''}
+                    <td class="col-total">${formatINR(r.total)}</td>
+                  </tr>
+                `).join('')}
+                <tr class="bd-total-row">
+                  <td>Month Total</td>
+                  <td class="col-gpay">${formatINR(gpay)}</td>
+                  <td class="col-cash">${formatINR(cash)}</td>
+                  ${discTotal > 0 ? `<td class="col-disc">${formatINR(discTotal)}</td>` : ''}
+                  <td class="col-total">${formatINR(total)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } else if (ui.historyMode === 'all' && periodEntries.length > 0) {
+      const byMonth = {};
+      for (const e of periodEntries) {
+        const mKey = (e.date || '').slice(0, 7) || 'Unknown';
+        if (!byMonth[mKey]) byMonth[mKey] = { ym: mKey, gpay: 0, cash: 0, disc: 0, total: 0, count: 0 };
+        const row = byMonth[mKey];
+        if (e.mode === 'GPay') row.gpay += e.amount;
+        else if (e.mode === 'Cash') row.cash += e.amount;
+        row.disc += e.discount;
+        row.total += e.amount;
+        row.count++;
+      }
+      const mRows = Object.values(byMonth).sort((a, b) => b.ym.localeCompare(a.ym));
+      breakdownEl.innerHTML = `
+        <div class="breakdown-card">
+          <h3 class="breakdown-title">
+            <span>Month-Wise GPay vs Cash</span>
+            <span style="font-size:11px;color:var(--text-muted);font-weight:600">Tap month</span>
+          </h3>
+          <div class="bd-table-wrap">
+            <table class="bd-table">
+              <thead>
+                <tr>
+                  <th>Month</th>
+                  <th>GPay</th>
+                  <th>Cash</th>
+                  ${discTotal > 0 ? '<th>Disc</th>' : ''}
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${mRows.map((r) => `
+                  <tr class="bd-row-click" data-jump-month="${esc(r.ym)}">
+                    <td><strong>${r.ym === 'Unknown' ? 'Unknown' : formatYMShort(r.ym)}</strong> <span style="color:var(--text-muted);font-size:10.5px">(${r.count})</span></td>
+                    <td class="col-gpay">${r.gpay ? formatINR(r.gpay) : '—'}</td>
+                    <td class="col-cash">${r.cash ? formatINR(r.cash) : '—'}</td>
+                    ${discTotal > 0 ? `<td class="col-disc">${r.disc ? formatINR(r.disc) : '—'}</td>` : ''}
+                    <td class="col-total">${formatINR(r.total)}</td>
+                  </tr>
+                `).join('')}
+                <tr class="bd-total-row">
+                  <td>Grand Total</td>
+                  <td class="col-gpay">${formatINR(gpay)}</td>
+                  <td class="col-cash">${formatINR(cash)}</td>
+                  ${discTotal > 0 ? `<td class="col-disc">${formatINR(discTotal)}</td>` : ''}
+                  <td class="col-total">${formatINR(total)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } else {
+      breakdownEl.innerHTML = '';
+    }
+
+    // Apply mode filter chip for the detailed entry list
+    const entries = periodEntries.filter((e) => {
+      if (ui.historyModeFilter === 'all') return true;
+      if (ui.historyModeFilter === 'discount') return e.discount > 0;
+      return e.mode === ui.historyModeFilter;
+    });
+
+    const container = document.getElementById('history-list');
+    if (entries.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <h3>No collections found</h3>
+          <p>No ${ui.historyModeFilter === 'all' ? '' : esc(ui.historyModeFilter) + ' '}payments recorded for ${esc(label)}.</p>
+        </div>
+      `;
+      return;
+    }
+
+    // Group entries visually by date
+    const groups = [];
+    let currentGroup = null;
+    for (const e of entries) {
+      const dk = e.date || 'No date';
+      if (!currentGroup || currentGroup.date !== dk) {
+        currentGroup = { date: dk, gpay: 0, cash: 0, total: 0, disc: 0, items: [] };
+        groups.push(currentGroup);
+      }
+      currentGroup.items.push(e);
+      if (e.mode === 'GPay') currentGroup.gpay += e.amount;
+      else if (e.mode === 'Cash') currentGroup.cash += e.amount;
+      currentGroup.total += e.amount;
+      currentGroup.disc += e.discount;
+    }
+
+    container.innerHTML = groups.map((g) => `
+      ${ui.historyMode !== 'day' ? `
+        <div class="date-group-header tabular">
+          <span>📅 ${formatDateShort(g.date)}</span>
+          <span class="date-group-meta">
+            ${g.gpay > 0 ? `<span class="status-pill mode-GPay">GPay ${formatINR(g.gpay)}</span>` : ''}
+            ${g.cash > 0 ? `<span class="status-pill mode-Cash">Cash ${formatINR(g.cash)}</span>` : ''}
+            ${g.disc > 0 ? `<span class="status-pill disc-pill">Disc ${formatINR(g.disc)}</span>` : ''}
+          </span>
+        </div>
+      ` : ''}
+      ${g.items.map((e) => `
+        <div class="history-row" data-open-payment="${esc(e.client.id)}" data-month="${e.monthNum}">
+          <div class="history-left">
+            <div class="history-name">${pad2(e.client.order)}. ${esc(e.client.name)}</div>
+            <div class="history-meta tabular">
+              <span>${formatDateShort(e.date)}</span>
+              <span>• M${e.monthNum}/60</span>
+              <span class="status-pill mode-${esc(e.mode)}">${esc(e.mode)}</span>
+              ${e.discount > 0 ? `<span class="status-pill disc-pill">-${formatINR(e.discount)} disc</span>` : ''}
+              ${e.payment.note ? `<span>• ${esc(e.payment.note)}</span>` : ''}
+            </div>
+          </div>
+          <div class="history-amount tabular">${formatINR(e.amount)}</div>
+        </div>
+      `).join('')}
+    `).join('');
+  }
+
+  /* -------------------- TAB 4: SUMMARY & SETTINGS -------------------- */
+  function renderSummaryTab() {
+    const p = computePortfolioStats();
+    const overallPct = p.totalTarget > 0 ? Math.round((p.totalCollected / p.totalTarget) * 100) : 0;
+    const maxDueBucket = Math.max(1, ...Object.values(p.dueDayCounts));
+
+    const dueBars = Object.entries(p.dueDayCounts).map(([range, count]) => `
+      <div class="bar-row tabular">
+        <span>Day ${range}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.round((count / maxDueBucket) * 100)}%"></div></div>
+        <span style="text-align:right;font-weight:700">${count} clients</span>
+      </div>
+    `).join('');
+
+    const modeSum = Math.max(1, p.totalCollected);
+    const modeBars = Object.entries(p.modeTotals).map(([mode, amt]) => `
+      <div class="bar-row tabular">
+        <span>${mode}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.round((amt / modeSum) * 100)}%;${mode === 'GPay' ? 'background:var(--gpay)' : mode === 'Cash' ? 'background:var(--cash)' : ''}"></div></div>
+        <span style="text-align:right;font-weight:700">${formatINR(amt)}</span>
+      </div>
+    `).join('');
+
+    const monthlyReportRows = p.monthlyBreakdown.length > 0
+      ? `
+        <div class="bd-table-wrap">
+          <table class="bd-table">
+            <thead>
+              <tr>
+                <th>Month</th>
+                <th>GPay</th>
+                <th>Cash</th>
+                ${p.totalDiscount > 0 ? '<th>Disc</th>' : ''}
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${p.monthlyBreakdown.map((r) => `
+                <tr>
+                  <td><strong>${formatYMShort(r.ym)}</strong></td>
+                  <td class="col-gpay">${r.gpay ? formatINR(r.gpay) : '—'}</td>
+                  <td class="col-cash">${r.cash ? formatINR(r.cash) : '—'}</td>
+                  ${p.totalDiscount > 0 ? `<td class="col-disc">${r.discount ? formatINR(r.discount) : '—'}</td>` : ''}
+                  <td class="col-total">${formatINR(r.total)}</td>
+                </tr>
+              `).join('')}
+              <tr class="bd-total-row">
+                <td>Total</td>
+                <td class="col-gpay">${formatINR(p.modeTotals.GPay)}</td>
+                <td class="col-cash">${formatINR(p.modeTotals.Cash)}</td>
+                ${p.totalDiscount > 0 ? `<td class="col-disc">${formatINR(p.totalDiscount)}</td>` : ''}
+                <td class="col-total">${formatINR(p.totalCollected)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      `
+      : `<p style="margin:0;font-size:13px;color:var(--text-muted)">No collections recorded yet. Monthly GPay vs Cash totals will appear here automatically.</p>`;
+
+    document.getElementById('summary-dashboard').innerHTML = `
+      <div class="hero-card">
+        <div class="hero-top">
+          <div>
+            <div class="hero-label">60-Month Portfolio Value</div>
+            <div class="hero-amount tabular">${formatINR(p.totalTarget)}</div>
+          </div>
+          <div class="hero-badge tabular">${overallPct}% done</div>
+        </div>
+        <div class="progress-track" style="background:rgba(255,255,255,0.22);margin-bottom:10px">
+          <div class="progress-fill" style="width:${overallPct}%;background:#ffffff"></div>
+        </div>
+        <div class="hero-grid">
+          <div>
+            <div class="hero-stat-label">Collected</div>
+            <div class="hero-stat-val tabular">${formatINR(p.totalCollected)}</div>
+          </div>
+          <div>
+            <div class="hero-stat-label">Total Pending</div>
+            <div class="hero-stat-val tabular">${formatINR(p.totalPending)}</div>
+          </div>
+          <div>
+            <div class="hero-stat-label">${p.totalDiscount > 0 ? 'Discounts' : 'Monthly Target'}</div>
+            <div class="hero-stat-val tabular">${formatINR(p.totalDiscount > 0 ? p.totalDiscount : p.monthlyExpected)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="split-kpi-row">
+        <div class="split-card gpay">
+          <div class="split-label">Total GPay</div>
+          <div class="split-val tabular">${formatINR(p.modeTotals.GPay)}</div>
+          <div class="split-sub">All months combined</div>
+        </div>
+        <div class="split-card cash">
+          <div class="split-label">Total Cash</div>
+          <div class="split-val tabular">${formatINR(p.modeTotals.Cash)}</div>
+          <div class="split-sub">All months combined</div>
+        </div>
+      </div>
+
+      <div class="mini-kpi-grid">
+        <div class="mini-kpi">
+          <div class="mini-kpi-label">Active Clients</div>
+          <div class="mini-kpi-val tabular">${p.clientCount}</div>
+          <div class="mini-kpi-sub">${p.completedCount} completed 60 mo</div>
+        </div>
+        <div class="mini-kpi">
+          <div class="mini-kpi-label">Paid This Month</div>
+          <div class="mini-kpi-val tabular" style="color:var(--paid)">${formatINR(p.collectedThisMonth)}</div>
+          <div class="mini-kpi-sub">${p.paidThisMonthCount} of ${p.clientCount} clients</div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3 class="section-title">Monthly GPay vs Cash Report</h3>
+        ${monthlyReportRows}
+      </div>
+
+      <div class="section-card">
+        <h3 class="section-title">Due Day Schedule</h3>
+        <div class="bar-list">${dueBars}</div>
+      </div>
+
+      <div class="section-card">
+        <h3 class="section-title">Collections by Mode</h3>
+        <div class="bar-list">${modeBars}</div>
+      </div>
+
+      <div class="section-card">
+        <h3 class="section-title">Manage Clients</h3>
+        <div class="action-stack">
+          <button class="btn btn-primary btn-block" id="sum-add-client">+ Add New Client</button>
+          <button class="btn btn-soft btn-block" id="sum-bulk-edit">Quick Edit All Names & RD Amounts</button>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3 class="section-title">Backup & Export</h3>
+        <div class="excel-box">
+          <div class="excel-box-head">
+            <span class="excel-box-title">Yearly Excel Statement</span>
+            <span class="excel-badge">4-Sheet .xlsx</span>
+          </div>
+          <p class="excel-sub">Includes Yearly Summary, Client Statements, Date-Wise Register &amp; All Entries (GPay, Cash, Discounts &amp; Pending).</p>
+          <div class="excel-controls">
+            <select id="excel-year-mode" class="excel-select" aria-label="Year type">
+              <option value="cal" ${ui.excelYearMode === 'cal' ? 'selected' : ''}>Calendar (Jan–Dec)</option>
+              <option value="fy" ${ui.excelYearMode === 'fy' ? 'selected' : ''}>Financial (Apr–Mar)</option>
+            </select>
+            <select id="excel-year-select" class="excel-select" aria-label="Select year">
+              ${buildExcelYearOptions(ui.excelYearMode)}
+            </select>
+          </div>
+          <button class="btn btn-primary btn-block" id="sum-export-yearly-xlsx" style="background:var(--paid)">
+            Download Yearly Excel (.xlsx)
+          </button>
+        </div>
+        <div class="action-stack">
+          <button class="btn btn-outline btn-block" id="sum-export-monthly">Export Monthly GPay/Cash Report (CSV)</button>
+          <button class="btn btn-outline btn-block" id="sum-export-csv">Export Client Summary (CSV / Excel)</button>
+          <button class="btn btn-outline btn-block" id="sum-export-ledger">Export Full Payment Ledger (CSV)</button>
+          <button class="btn btn-outline btn-block" id="sum-backup-json">Download Backup File (JSON)</button>
+          <button class="btn btn-outline btn-block" id="sum-restore-json">Restore From Backup (JSON)</button>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3 class="section-title">Android App & Preferences</h3>
+        <div class="action-stack">
+          <button class="btn btn-soft btn-block" id="sum-install-guide">Install on Android Home Screen</button>
+          <button class="btn btn-outline btn-block" id="sum-toggle-theme">Switch to ${state.theme === 'dark' ? 'Light' : 'Dark'} Mode</button>
+          <button class="btn btn-danger-soft btn-block" id="sum-reset-data">Reset to 50 Blank Client Slots</button>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('sum-add-client').addEventListener('click', () => openClientSheet(null));
+    document.getElementById('sum-bulk-edit').addEventListener('click', openBulkEditSheet);
+    document.getElementById('excel-year-mode').addEventListener('change', (e) => {
+      ui.excelYearMode = e.target.value;
+      ui.excelYear = '';
+      renderSummaryTab();
+    });
+    document.getElementById('excel-year-select').addEventListener('change', (e) => {
+      ui.excelYear = e.target.value;
+    });
+    document.getElementById('sum-export-yearly-xlsx').addEventListener('click', () => {
+      const sel = document.getElementById('excel-year-select').value;
+      ui.excelYear = sel;
+      exportYearlyExcel(ui.excelYearMode, sel);
+    });
+    document.getElementById('sum-export-monthly').addEventListener('click', exportMonthlyGPayCashCSV);
+    document.getElementById('sum-export-csv').addEventListener('click', exportClientsCSV);
+    document.getElementById('sum-export-ledger').addEventListener('click', exportFullLedgerCSV);
+    document.getElementById('sum-backup-json').addEventListener('click', exportBackupJSON);
+    document.getElementById('sum-restore-json').addEventListener('click', () => document.getElementById('input-import-json').click());
+    document.getElementById('sum-install-guide').addEventListener('click', openInstallSheet);
+    document.getElementById('sum-toggle-theme').addEventListener('click', toggleTheme);
+    document.getElementById('sum-reset-data').addEventListener('click', confirmResetAll);
+  }
+
+  /* -------------------- CLIENT DETAIL (60-MONTH PASSBOOK) -------------------- */
+  function renderClientDetail(clientId) {
+    const client = state.clients.find((c) => c.id === clientId);
+    if (!client) {
+      ui.selectedClientId = null;
+      renderAll();
+      return;
+    }
+
+    const s = computeClientStats(client);
+    const waPhone = normalizePhoneForWA(client.phone);
+    const contactButtons = [];
+    if (client.phone) {
+      contactButtons.push(`<a class="btn btn-soft btn-xs" style="text-decoration:none" href="tel:${esc(client.phone)}">📞 Call</a>`);
+      if (waPhone) {
+        contactButtons.push(`<a class="btn btn-soft btn-xs" style="text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/${esc(waPhone)}?text=${encodeURIComponent(buildWhatsAppMessage(client, s))}">💬 WhatsApp Reminder</a>`);
+      }
+    } else {
+      contactButtons.push(`<button class="btn btn-soft btn-xs" id="det-share-wa">💬 Share Status</button>`);
+    }
+    contactButtons.push(`<button class="btn btn-outline btn-xs" id="det-edit-client">✎ Edit Name / RD</button>`);
+
+    let passbookBody = '';
+    if (ui.detailViewMode === 'grid') {
+      const tiles = [];
+      for (let m = 1; m <= TENURE_MONTHS; m++) {
+        const info = getInstallmentMeta(client, m);
+        const sub = info.payment ? formatDateShort(info.payment.date).slice(0, 6) : formatYMShort(info.ym);
+        const tag = info.payment ? '✓ Paid' : info.status === 'overdue' ? 'Overdue' : info.status === 'due' ? 'Due' : 'Open';
+        tiles.push(`
+          <button class="month-tile ${info.status}" data-open-payment="${esc(client.id)}" data-month="${m}">
+            <div class="mt-num tabular">M${m}</div>
+            <div class="mt-label tabular">${esc(sub)}</div>
+            <div class="mt-status">${tag}</div>
+          </button>
+        `);
+      }
+      passbookBody = `
+        <div class="legend-row">
+          <span><i class="legend-dot" style="background:var(--paid)"></i>Paid</span>
+          <span><i class="legend-dot" style="background:var(--due)"></i>Due</span>
+          <span><i class="legend-dot" style="background:var(--overdue)"></i>Overdue</span>
+          <span><i class="legend-dot" style="background:var(--border-strong)"></i>Upcoming</span>
+        </div>
+        <div class="month-grid">${tiles.join('')}</div>
+      `;
+    } else {
+      const rows = [];
+      for (let m = 1; m <= TENURE_MONTHS; m++) {
+        const info = getInstallmentMeta(client, m);
+        const amt = info.payment ? info.payment.amount : client.monthlyAmount;
+        const disc = info.payment ? (Number(info.payment.discount) || 0) : 0;
+        const pMode = info.payment ? normalizeMode(info.payment.mode) : '';
+        const meta = info.payment
+          ? `Collected: ${formatDateShort(info.payment.date)} • ${esc(pMode)}${disc > 0 ? ` • Disc ${formatINR(disc)}` : ''}${info.payment.note ? ' • ' + esc(info.payment.note) : ''}`
+          : `Due Date: ${formatDateShort(info.dueDate)}`;
+        const pill = info.payment
+          ? `<span class="status-pill paid">Paid</span>`
+          : info.status === 'overdue'
+            ? `<span class="status-pill overdue">Overdue</span>`
+            : info.status === 'due'
+              ? `<span class="status-pill due">Due</span>`
+              : `<span class="status-pill upcoming">Upcoming</span>`;
+
+        rows.push(`
+          <div class="month-list-item ${info.status}" data-open-payment="${esc(client.id)}" data-month="${m}">
+            <div class="mli-left">
+              <div class="mli-num tabular">${m}</div>
+              <div class="mli-info">
+                <div class="mli-title">${formatYMFull(info.ym)}</div>
+                <div class="mli-meta tabular">${meta}</div>
+              </div>
+            </div>
+            <div class="mli-right">
+              <div class="mli-amount tabular">${formatINR(amt)}</div>
+              ${pill}
+            </div>
+          </div>
+        `);
+      }
+      passbookBody = `<div class="month-list">${rows.join('')}</div>`;
+    }
+
+    document.getElementById('detail-content').innerHTML = `
+      <div class="detail-header-card">
+        <div class="detail-name-row">
+          <div>
+            <h2 class="detail-name">${esc(client.name)}</h2>
+            <div class="detail-sub tabular">
+              #${pad2(client.order)}
+              ${client.accountNo ? ` • A/C: ${esc(client.accountNo)}` : ''}
+              ${client.phone ? ` • ${esc(client.phone)}` : ''}
+            </div>
+            <div class="detail-sub tabular">
+              Due: ${ordinal(client.dueDay)} of month • Start: ${formatDateShort(client.startDate)} • Maturity: ${formatDateShort(s.maturityDate)}
+            </div>
+            ${client.notes ? `<div class="detail-sub">Note: ${esc(client.notes)}</div>` : ''}
+          </div>
+          <div class="cc-avatar tabular">${pad2(client.order)}</div>
+        </div>
+        <div class="detail-contact-row">${contactButtons.join('')}</div>
+        <div class="cc-progress-wrap" style="margin-top:12px;margin-bottom:0">
+          <div class="progress-track">
+            <div class="progress-fill ${s.isCompleted ? 'done' : ''}" style="width:${s.progressPct}%"></div>
+          </div>
+          <div class="cc-progress-labels tabular">
+            <span>${s.paidCount} of 60 months collected (${s.progressPct}%)</span>
+            <span>${s.remainingMonths} months left</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="detail-kpi-grid">
+        <div class="mini-kpi">
+          <div class="mini-kpi-label">Monthly RD Amount</div>
+          <div class="mini-kpi-val tabular" style="color:var(--primary)">${formatINR(client.monthlyAmount)}</div>
+          <div class="mini-kpi-sub">Total 60 Mo: ${formatINR(s.totalTarget)}</div>
+        </div>
+        <div class="mini-kpi">
+          <div class="mini-kpi-label">Total Pending (60 Mo)</div>
+          <div class="mini-kpi-val tabular" style="color:${s.totalPending === 0 ? 'var(--paid)' : 'var(--overdue)'}">${formatINR(s.totalPending)}</div>
+          <div class="mini-kpi-sub">${s.dueNowAmount > 0 ? `Due now: ${formatINR(s.dueNowAmount)}` : 'Up to date'}</div>
+        </div>
+        <div class="mini-kpi">
+          <div class="mini-kpi-label">Total Collected</div>
+          <div class="mini-kpi-val tabular" style="color:var(--paid)">${formatINR(s.totalCollected)}</div>
+          <div class="mini-kpi-sub">${s.paidCount} inst.${s.totalDiscount > 0 ? ` • Disc ${formatINR(s.totalDiscount)}` : ''}</div>
+        </div>
+        <div class="mini-kpi">
+          <div class="mini-kpi-label">Last Collection Date</div>
+          <div class="mini-kpi-val tabular" style="font-size:15.5px">${s.lastCollectionDate ? formatDateShort(s.lastCollectionDate) : 'None yet'}</div>
+          <div class="mini-kpi-sub">${s.overdueCount > 0 ? `${s.overdueCount} month(s) overdue` : 'No overdue'}</div>
+        </div>
+      </div>
+
+      <div class="detail-action-grid">
+        <button class="btn btn-primary btn-sm" id="det-collect-next" ${s.isCompleted ? 'disabled style="opacity:0.5"' : ''}>
+          ${s.isCompleted ? '✓ Completed' : `+ Collect M${s.nextUnpaidMonth}`}
+        </button>
+        <button class="btn btn-soft btn-sm" id="det-bulk-pay" ${s.isCompleted ? 'disabled style="opacity:0.5"' : ''}>
+          ★ Yearly / Bulk Pay
+        </button>
+        <button class="btn btn-outline btn-sm" id="det-export-csv">Export Passbook CSV</button>
+        <button class="btn btn-outline btn-sm" id="det-copy-wa">Copy WhatsApp Text</button>
+      </div>
+
+      <div class="passbook-card">
+        <div class="passbook-top">
+          <h3 class="passbook-title">60-Month Passbook</h3>
+          <div class="view-toggle">
+            <button class="vt-btn ${ui.detailViewMode === 'grid' ? 'active' : ''}" data-vt="grid">Grid</button>
+            <button class="vt-btn ${ui.detailViewMode === 'list' ? 'active' : ''}" data-vt="list">List</button>
+          </div>
+        </div>
+        ${passbookBody}
+      </div>
+    `;
+
+    document.getElementById('det-edit-client').addEventListener('click', () => openClientSheet(client.id));
+    document.getElementById('det-collect-next').addEventListener('click', () => {
+      if (s.nextUnpaidMonth) openPaymentSheet(client.id, s.nextUnpaidMonth);
+    });
+    document.getElementById('det-bulk-pay').addEventListener('click', () => openBulkPaySheet(client.id));
+    document.getElementById('det-export-csv').addEventListener('click', () => exportSingleClientCSV(client));
+    document.getElementById('det-copy-wa').addEventListener('click', () => copyWhatsAppText(client, s));
+    const shareWaBtn = document.getElementById('det-share-wa');
+    if (shareWaBtn) {
+      shareWaBtn.addEventListener('click', () => copyWhatsAppText(client, s));
+    }
+    document.querySelectorAll('[data-vt]').forEach((b) => {
+      b.addEventListener('click', () => {
+        ui.detailViewMode = b.dataset.vt;
+        renderClientDetail(client.id);
+      });
+    });
+  }
+
+  function buildWhatsAppMessage(client, s) {
+    const lines = [
+      `*RD Collection Summary*`,
+      `Name: ${client.name}`,
+      client.accountNo ? `RD A/C: ${client.accountNo}` : null,
+      `Monthly RD: ${formatINR(client.monthlyAmount)}`,
+      `Due Date: ${ordinal(client.dueDay)} of every month`,
+      `Paid: ${s.paidCount} / 60 months (${formatINR(s.totalCollected)})`,
+      s.totalDiscount > 0 ? `Discount Applied: ${formatINR(s.totalDiscount)}` : null,
+      `Total Pending: ${formatINR(s.totalPending)}`,
+      s.dueNowAmount > 0 ? `Currently Due: ${formatINR(s.dueNowAmount)}` : `Status: Up to date`,
+      s.lastCollectionDate ? `Last Collected: ${formatDateShort(s.lastCollectionDate)}` : null
+    ].filter(Boolean);
+    return lines.join('\n');
+  }
+
+  function copyWhatsAppText(client, s) {
+    const msg = buildWhatsAppMessage(client, s);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(msg).then(() => showToast('WhatsApp summary copied!')).catch(() => {
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+      });
+    } else {
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+    }
+  }
+
+  /* -------------------- Sheet Controls -------------------- */
+  function openSheet(id) {
+    closeAllSheets(true);
+    document.getElementById('sheet-backdrop').classList.remove('hidden');
+    document.getElementById(id).classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeAllSheets(keepBackdrop = false) {
+    document.querySelectorAll('.sheet').forEach((s) => s.classList.add('hidden'));
+    if (!keepBackdrop) {
+      document.getElementById('sheet-backdrop').classList.add('hidden');
+      document.body.style.overflow = '';
+    }
+  }
+
+  /* -------------------- Add / Edit Client Sheet -------------------- */
+  function openClientSheet(clientId = null) {
+    const isEdit = Boolean(clientId);
+    const client = isEdit ? state.clients.find((c) => c.id === clientId) : null;
+    document.getElementById('sheet-client-title').textContent = isEdit ? 'Edit Client' : 'Add New Client';
+    document.getElementById('cf-id').value = isEdit ? client.id : '';
+    document.getElementById('cf-name').value = isEdit ? client.name : '';
+    document.getElementById('cf-amount').value = isEdit ? client.monthlyAmount : 1000;
+    document.getElementById('cf-due-day').value = isEdit ? client.dueDay : Number(todayStr().split('-')[2]);
+    document.getElementById('cf-start-date').value = isEdit ? client.startDate : todayStr();
+    document.getElementById('cf-phone').value = isEdit ? client.phone : '';
+    document.getElementById('cf-account').value = isEdit ? client.accountNo : `RD-${String(state.nextSeq).padStart(3, '0')}`;
+    document.getElementById('cf-notes').value = isEdit ? client.notes : '';
+    document.getElementById('cf-prepaid').value = 0;
+    document.getElementById('cf-prepaid-wrap').classList.toggle('hidden', isEdit);
+    document.getElementById('btn-delete-client').classList.toggle('hidden', !isEdit);
+    updateClientFormPreview();
+    openSheet('sheet-client');
+    setTimeout(() => document.getElementById('cf-name').focus(), 180);
+  }
+
+  function updateClientFormPreview() {
+    const amt = Math.max(0, Number(document.getElementById('cf-amount').value) || 0);
+    const start = document.getElementById('cf-start-date').value || todayStr();
+    const prepaid = Math.max(0, Math.min(60, Number(document.getElementById('cf-prepaid').value) || 0));
+    const isEdit = Boolean(document.getElementById('cf-id').value);
+    const endYM = addMonths(start.slice(0, 7), TENURE_MONTHS - 1);
+    const total60 = amt * TENURE_MONTHS;
+    const text = isEdit
+      ? `60-month RD Total: ${formatINR(total60)} • Maturity: ${formatYMFull(endYM)}`
+      : `60-mo Total: ${formatINR(total60)} • Maturity: ${formatYMFull(endYM)}${prepaid > 0 ? ` • Pending after ${prepaid} paid: ${formatINR(Math.max(0, total60 - prepaid * amt))}` : ''}`;
+    document.getElementById('cf-preview').textContent = text;
+  }
+
+  function saveClientForm(e) {
+    e.preventDefault();
+    const id = document.getElementById('cf-id').value;
+    const name = document.getElementById('cf-name').value.trim();
+    const monthlyAmount = Math.max(1, Number(document.getElementById('cf-amount').value) || 0);
+    const dueDay = Math.max(1, Math.min(31, Number(document.getElementById('cf-due-day').value) || 1));
+    const startDate = document.getElementById('cf-start-date').value || todayStr();
+    const phone = document.getElementById('cf-phone').value.trim();
+    const accountNo = document.getElementById('cf-account').value.trim();
+    const notes = document.getElementById('cf-notes').value.trim();
+    const prepaid = Math.max(0, Math.min(60, Number(document.getElementById('cf-prepaid').value) || 0));
+
+    if (!name) return;
+
+    if (id) {
+      const c = state.clients.find((x) => x.id === id);
+      if (c) {
+        c.name = name;
+        c.monthlyAmount = monthlyAmount;
+        c.dueDay = dueDay;
+        c.startDate = startDate;
+        c.phone = phone;
+        c.accountNo = accountNo;
+        c.notes = notes;
+      }
+      saveState();
+      closeAllSheets();
+      renderAll();
+      showToast(`Updated ${name}`);
+    } else {
+      const payments = {};
+      const startYM = startDate.slice(0, 7);
+      for (let m = 1; m <= prepaid; m++) {
+        const ym = addMonths(startYM, m - 1);
+        payments[String(m)] = {
+          date: dueDateForMonth(ym, dueDay),
+          amount: monthlyAmount,
+          mode: 'Cash',
+          note: 'Pre-existing paid'
+        };
+      }
+      const newClient = {
+        id: uid(),
+        order: state.clients.length ? Math.max(...state.clients.map((x) => x.order)) + 1 : 1,
+        name,
+        accountNo,
+        phone,
+        monthlyAmount,
+        dueDay,
+        startDate,
+        notes,
+        payments
+      };
+      state.clients.push(newClient);
+      state.nextSeq = Math.max(state.nextSeq + 1, state.clients.length + 1);
+      saveState();
+      closeAllSheets();
+      renderAll();
+      showToast(`Added ${name} (${formatINR(monthlyAmount)}/mo)`);
+    }
+  }
+
+  /* -------------------- Payment Sheet -------------------- */
+  function openPaymentSheet(clientId, monthNum) {
+    const client = state.clients.find((c) => c.id === clientId);
+    if (!client) return;
+    const info = getInstallmentMeta(client, monthNum);
+    document.getElementById('pf-client-id').value = client.id;
+    document.getElementById('pf-month-num').value = monthNum;
+    document.getElementById('sheet-payment-title').textContent = info.payment ? `Edit Month ${monthNum} / 60` : `Collect Month ${monthNum} / 60`;
+    document.getElementById('sheet-payment-sub').textContent = `${client.name} • ${formatYMFull(info.ym)} (Due ${formatDateShort(info.dueDate)})`;
+    document.getElementById('pf-date').value = info.payment ? info.payment.date : (ui.quickCollectDate || todayStr());
+    document.getElementById('pf-amount').value = info.payment ? info.payment.amount : client.monthlyAmount;
+    document.getElementById('pf-discount').value = info.payment ? (Number(info.payment.discount) || 0) : 0;
+    document.getElementById('pf-note').value = info.payment ? (info.payment.note || '') : '';
+    updatePaymentCreditPreview();
+    const mode = info.payment ? normalizeMode(info.payment.mode) : ui.quickCollectMode;
+    document.querySelectorAll('#pf-mode-pills .mode-pill').forEach((p) => {
+      p.classList.toggle('active', p.dataset.mode === mode);
+    });
+    document.getElementById('btn-unpay').classList.toggle('hidden', !info.payment);
+    openSheet('sheet-payment');
+  }
+
+  function updatePaymentCreditPreview() {
+    const amt = Math.max(0, Number(document.getElementById('pf-amount').value) || 0);
+    const disc = Math.max(0, Number(document.getElementById('pf-discount').value) || 0);
+    document.getElementById('pf-credit-preview').textContent = formatINR(amt + disc);
+  }
+
+  function savePaymentForm(e) {
+    e.preventDefault();
+    const clientId = document.getElementById('pf-client-id').value;
+    const monthNum = Number(document.getElementById('pf-month-num').value);
+    const client = state.clients.find((c) => c.id === clientId);
+    if (!client || monthNum < 1 || monthNum > TENURE_MONTHS) return;
+
+    const prevPayment = client.payments[String(monthNum)] ? { ...client.payments[String(monthNum)] } : null;
+    const date = document.getElementById('pf-date').value || todayStr();
+    const amount = Math.max(0, Number(document.getElementById('pf-amount').value) || 0);
+    const discount = Math.max(0, Number(document.getElementById('pf-discount').value) || 0);
+    const modeBtn = document.querySelector('#pf-mode-pills .mode-pill.active');
+    const mode = modeBtn ? modeBtn.dataset.mode : 'Cash';
+    const note = document.getElementById('pf-note').value.trim();
+
+    client.payments[String(monthNum)] = { date, amount, discount, mode, note };
+    ui.quickCollectDate = date;
+    saveState();
+    vibrate(15);
+    closeAllSheets();
+    renderAll();
+
+    showToast(`Saved ${client.name} M${monthNum} • ${mode} ${formatINR(amount)}${discount > 0 ? ` (disc ${formatINR(discount)})` : ''}`, () => {
+      if (prevPayment) client.payments[String(monthNum)] = prevPayment;
+      else delete client.payments[String(monthNum)];
+      saveState();
+      renderAll();
+    });
+  }
+
+  function unpayCurrentInstallment() {
+    const clientId = document.getElementById('pf-client-id').value;
+    const monthNum = Number(document.getElementById('pf-month-num').value);
+    const client = state.clients.find((c) => c.id === clientId);
+    if (!client) return;
+    const prev = client.payments[String(monthNum)] ? { ...client.payments[String(monthNum)] } : null;
+    if (!prev) return;
+    delete client.payments[String(monthNum)];
+    saveState();
+    closeAllSheets();
+    renderAll();
+    showToast(`Marked ${client.name} M${monthNum} unpaid`, () => {
+      client.payments[String(monthNum)] = prev;
+      saveState();
+      renderAll();
+    });
+  }
+
+  function instantCollect(clientId, monthNum) {
+    const client = state.clients.find((c) => c.id === clientId);
+    if (!client) return;
+    const date = ui.quickCollectDate || todayStr();
+    const mode = ui.quickCollectMode || 'Cash';
+    const amount = Number(client.monthlyAmount) || 0;
+    client.payments[String(monthNum)] = { date, amount, discount: 0, mode, note: '' };
+    saveState();
+    vibrate(18);
+    renderAll();
+    showToast(`Collected ${client.name} M${monthNum} • ${mode} ${formatINR(amount)}`, () => {
+      delete client.payments[String(monthNum)];
+      saveState();
+      renderAll();
+    });
+  }
+
+  /* -------------------- Bulk / Yearly Payment with Discount -------------------- */
+  function openBulkPaySheet(clientId) {
+    const client = state.clients.find((c) => c.id === clientId);
+    if (!client) return;
+    const s = computeClientStats(client);
+    const from = s.nextUnpaidMonth || 1;
+    const to = Math.min(TENURE_MONTHS, from + 11); // default to Yearly (12 months)
+    document.getElementById('bp-client-id').value = client.id;
+    document.getElementById('bp-sub').textContent = `${client.name} • ${formatINR(client.monthlyAmount)}/month`;
+    document.getElementById('bp-from').value = from;
+    document.getElementById('bp-to').value = to;
+    document.getElementById('bp-date').value = ui.quickCollectDate || todayStr();
+    document.getElementById('bp-disc-type').value = 'none';
+    document.getElementById('bp-disc-val').value = '0';
+    document.getElementById('bp-disc-val').disabled = true;
+    document.getElementById('bp-note').value = '';
+    document.querySelectorAll('#bp-mode-pills .mode-pill').forEach((p) => {
+      p.classList.toggle('active', p.dataset.mode === ui.quickCollectMode);
+    });
+    updateBulkPresetHighlight();
+    updateBulkPayPreview();
+    openSheet('sheet-bulk-pay');
+  }
+
+  function updateBulkPresetHighlight() {
+    const from = Number(document.getElementById('bp-from').value) || 1;
+    const to = Number(document.getElementById('bp-to').value) || 1;
+    const count = Math.abs(to - from) + 1;
+    document.querySelectorAll('#bp-presets .preset-chip').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.months) === count);
+    });
+  }
+
+  function calcBulkTotals(client) {
+    let from = Math.max(1, Math.min(TENURE_MONTHS, Number(document.getElementById('bp-from').value) || 1));
+    let to = Math.max(1, Math.min(TENURE_MONTHS, Number(document.getElementById('bp-to').value) || 1));
+    if (to < from) [from, to] = [to, from];
+    const count = (to - from) + 1;
+    const monthly = Number(client.monthlyAmount) || 0;
+    const gross = count * monthly;
+    const discType = document.getElementById('bp-disc-type').value;
+    const discVal = Math.max(0, Number(document.getElementById('bp-disc-val').value) || 0);
+    let totalDisc = 0;
+    if (discType === 'flat') totalDisc = Math.min(gross, Math.round(discVal));
+    else if (discType === 'percent') totalDisc = Math.min(gross, Math.round(gross * discVal / 100));
+    const netTotal = Math.max(0, gross - totalDisc);
+    return { from, to, count, monthly, gross, discType, discVal, totalDisc, netTotal };
+  }
+
+  function updateBulkPayPreview() {
+    const client = state.clients.find((c) => c.id === document.getElementById('bp-client-id').value);
+    if (!client) return;
+    const t = calcBulkTotals(client);
+    const valInp = document.getElementById('bp-disc-val');
+    const valLbl = document.getElementById('bp-disc-val-label');
+    valInp.disabled = (t.discType === 'none');
+    valLbl.textContent = t.discType === 'percent' ? 'Discount (%)' : t.discType === 'flat' ? 'Discount (₹)' : 'Discount Value';
+
+    const discLabel = t.discType === 'percent' ? `Yearly/Bulk Discount (${t.discVal}%)` : 'Yearly/Bulk Discount';
+    document.getElementById('bp-preview').innerHTML = `
+      <div class="preview-lines tabular">
+        <div class="preview-line"><span>M${t.from}–M${t.to} (${t.count} mo × ${formatINR(t.monthly)})</span><strong>${formatINR(t.gross)}</strong></div>
+        ${t.totalDisc > 0 ? `<div class="preview-line" style="color:var(--disc)"><span>${esc(discLabel)}</span><strong>- ${formatINR(t.totalDisc)}</strong></div>` : ''}
+        <div class="preview-line total"><span>Net to Collect</span><span>${formatINR(t.netTotal)}</span></div>
+      </div>
+    `;
+    document.getElementById('bp-submit-btn').textContent = `Collect ${formatINR(t.netTotal)}`;
+  }
+
+  function saveBulkPay(e) {
+    e.preventDefault();
+    const client = state.clients.find((c) => c.id === document.getElementById('bp-client-id').value);
+    if (!client) return;
+    const t = calcBulkTotals(client);
+    const date = document.getElementById('bp-date').value || todayStr();
+    const modeBtn = document.querySelector('#bp-mode-pills .mode-pill.active');
+    const mode = modeBtn ? modeBtn.dataset.mode : 'Cash';
+    let note = document.getElementById('bp-note').value.trim();
+    if (!note && t.totalDisc > 0) {
+      note = t.count === 12
+        ? `Yearly payment (${t.discType === 'percent' ? t.discVal + '%' : formatINR(t.totalDisc)} discount)`
+        : `Bulk ${t.count} mo (${t.discType === 'percent' ? t.discVal + '%' : formatINR(t.totalDisc)} discount)`;
+    } else if (!note && t.count === 12) {
+      note = 'Yearly advance payment';
+    }
+
+    const baseDisc = Math.floor(t.totalDisc / t.count);
+    const remDisc = t.totalDisc % t.count;
+    const backup = JSON.parse(JSON.stringify(client.payments));
+
+    for (let i = 0; i < t.count; i++) {
+      const m = t.from + i;
+      const monthDisc = baseDisc + (i < remDisc ? 1 : 0);
+      const monthNet = Math.max(0, t.monthly - monthDisc);
+      client.payments[String(m)] = {
+        date,
+        amount: monthNet,
+        discount: monthDisc,
+        mode,
+        note,
+        yearlyBatch: t.count >= 12
+      };
+    }
+    ui.quickCollectDate = date;
+    saveState();
+    vibrate(20);
+    closeAllSheets();
+    renderAll();
+    showToast(`Saved ${client.name} M${t.from}–M${t.to} • ${mode} ${formatINR(t.netTotal)}${t.totalDisc > 0 ? ` (disc ${formatINR(t.totalDisc)})` : ''}`, () => {
+      client.payments = backup;
+      saveState();
+      renderAll();
+    });
+  }
+
+  /* -------------------- Bulk Rename & Amounts Editor -------------------- */
+  function openBulkEditSheet() {
+    const sorted = [...state.clients].sort((a, b) => a.order - b.order);
+    const listEl = document.getElementById('bulk-edit-list');
+    listEl.innerHTML = `
+      <div class="bulk-head">
+        <span>#</span>
+        <span>Client Name</span>
+        <span>RD ₹/Mo</span>
+        <span>Day</span>
+      </div>
+      ${sorted.map((c) => `
+        <div class="bulk-row" data-bulk-id="${esc(c.id)}">
+          <div class="bulk-idx tabular">${pad2(c.order)}</div>
+          <input class="bulk-input" type="text" data-field="name" value="${esc(c.name)}" placeholder="Client name">
+          <input class="bulk-input tabular" type="number" min="1" inputmode="numeric" data-field="amount" value="${c.monthlyAmount}">
+          <input class="bulk-input tabular" type="number" min="1" max="31" inputmode="numeric" data-field="dueDay" value="${c.dueDay}">
+        </div>
+      `).join('')}
+    `;
+    openSheet('sheet-bulk-edit');
+  }
+
+  function saveBulkEdit() {
+    let changed = 0;
+    document.querySelectorAll('#bulk-edit-list .bulk-row').forEach((row) => {
+      const id = row.dataset.bulkId;
+      const client = state.clients.find((c) => c.id === id);
+      if (!client) return;
+      const name = row.querySelector('[data-field="name"]').value.trim();
+      const amount = Math.max(1, Number(row.querySelector('[data-field="amount"]').value) || client.monthlyAmount);
+      const dueDay = Math.max(1, Math.min(31, Number(row.querySelector('[data-field="dueDay"]').value) || client.dueDay));
+      if (name && (name !== client.name || amount !== client.monthlyAmount || dueDay !== client.dueDay)) {
+        client.name = name;
+        client.monthlyAmount = amount;
+        client.dueDay = dueDay;
+        changed++;
+      }
+    });
+    state.tipDismissed = true;
+    saveState();
+    closeAllSheets();
+    renderAll();
+    showToast(changed > 0 ? `Updated ${changed} client(s)` : 'No changes made');
+  }
+
+  /* -------------------- Confirm Dialog -------------------- */
+  function openConfirm(title, message, okLabel, onConfirm) {
+    document.getElementById('confirm-title').textContent = title;
+    document.getElementById('confirm-message').textContent = message;
+    document.getElementById('btn-confirm-ok').textContent = okLabel || 'Confirm';
+    ui.confirmCallback = onConfirm;
+    openSheet('sheet-confirm');
+  }
+
+  function confirmDeleteClient(clientId) {
+    const client = state.clients.find((c) => c.id === clientId);
+    if (!client) return;
+    openConfirm(
+      'Delete Client?',
+      `Remove "${client.name}" and all ${Object.keys(client.payments).length} recorded payment(s)? This cannot be undone.`,
+      'Delete',
+      () => {
+        state.clients = state.clients.filter((c) => c.id !== clientId);
+        if (ui.selectedClientId === clientId) ui.selectedClientId = null;
+        saveState();
+        renderAll();
+        showToast(`Deleted ${client.name}`);
+      }
+    );
+  }
+
+  function confirmResetAll() {
+    openConfirm(
+      'Reset to 50 Blank Slots?',
+      'This will replace all current clients and payment history with 50 fresh editable client slots. Download a JSON backup first if you need to keep your records.',
+      'Reset All',
+      () => {
+        state.clients = createDefault50Clients();
+        state.tipDismissed = false;
+        state.nextSeq = 51;
+        ui.selectedClientId = null;
+        saveState();
+        switchTab('clients');
+        showToast('Reset to 50 fresh RD client slots');
+      }
+    );
+  }
+
+  /* -------------------- Export / Import -------------------- */
+  function downloadFile(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportMonthlyGPayCashCSV() {
+    const p = computePortfolioStats();
+    const headers = ['Month', 'GPay (INR)', 'Cash (INR)', 'Bank (INR)', 'Other (INR)', 'Discounts Given (INR)', 'Total Net Collected (INR)', 'Entries'];
+    const rows = [headers.map(csvCell).join(',')];
+    for (const r of p.monthlyBreakdown) {
+      rows.push([
+        formatYMFull(r.ym), r.gpay, r.cash, r.bank, r.other, r.discount, r.total, r.count
+      ].map(csvCell).join(','));
+    }
+    downloadFile(`RD-Monthly-GPay-vs-Cash-${todayStr()}.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
+    showToast('Exported monthly GPay/Cash CSV');
+  }
+
+  /* -------------------- Offline Multi-Sheet Excel (.xlsx) Generator -------------------- */
+  function xmlEsc(str) {
+    return String(str == null ? '' : str)
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
+  function colLetter(idx0) {
+    let n = idx0 + 1;
+    let s = '';
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      s = String.fromCharCode(65 + rem) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  }
+
+  function sanitizeSheetName(name) {
+    return String(name || 'Sheet').replace(/[\\\/\?\*\[\]:]/g, ' ').trim().slice(0, 31) || 'Sheet';
+  }
+
+  // Styles: 0=normal, 1=title(bold 14pt teal), 2=header(white bold teal fill),
+  // 3=currency(#,##0), 4=total text(bold top border), 5=total currency(bold top border #,##0),
+  // 6=subtitle(muted italic), 7=bold label
+  function buildSheetXml(rows, colWidths) {
+    const colsXml = colWidths && colWidths.length
+      ? `<cols>${colWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
+      : '';
+    const rowsXml = rows.map((row, rIdx) => {
+      const cells = row.map((cell, cIdx) => {
+        if (cell === null || cell === undefined) return '';
+        const ref = `${colLetter(cIdx)}${rIdx + 1}`;
+        let val = cell;
+        let style = 0;
+        let forceStr = false;
+        if (typeof cell === 'object' && !Array.isArray(cell)) {
+          val = cell.v;
+          style = cell.s || 0;
+          forceStr = Boolean(cell.t === 's');
+        }
+        if (val === null || val === undefined || val === '') {
+          return style ? `<c r="${ref}" s="${style}"/>` : '';
+        }
+        if (!forceStr && typeof val === 'number' && Number.isFinite(val)) {
+          return `<c r="${ref}" s="${style}"><v>${val}</v></c>`;
+        }
+        return `<c r="${ref}" s="${style}" t="inlineStr"><is><t>${xmlEsc(val)}</t></is></c>`;
+      }).join('');
+      return `<row r="${rIdx + 1}">${cells}</row>`;
+    }).join('');
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+      + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+      + `${colsXml}<sheetData>${rowsXml}</sheetData></worksheet>`;
+  }
+
+  // Minimal CRC-32 + Store-only ZIP writer (100% standard OOXML .xlsx, zero libraries)
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    }
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function createZipUint8(files) {
+    const enc = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    for (const file of files) {
+      const nameBytes = enc.encode(file.name);
+      const dataBytes = (file.data instanceof Uint8Array) ? file.data : enc.encode(file.data);
+      const crc = crc32(dataBytes);
+      const len = dataBytes.length;
+
+      // Local file header (30 + nameLen)
+      const lh = new ArrayBuffer(30 + nameBytes.length);
+      const ldv = new DataView(lh);
+      ldv.setUint32(0, 0x04034b50, true);
+      ldv.setUint16(4, 20, true); // version needed
+      ldv.setUint16(6, 0x0800, true); // UTF-8 flag
+      ldv.setUint16(8, 0, true); // store (no compression)
+      ldv.setUint16(10, 0, true);
+      ldv.setUint16(12, 0x21, true);
+      ldv.setUint32(14, crc, true);
+      ldv.setUint32(18, len, true);
+      ldv.setUint32(22, len, true);
+      ldv.setUint16(26, nameBytes.length, true);
+      ldv.setUint16(28, 0, true);
+      new Uint8Array(lh, 30).set(nameBytes);
+      localParts.push(new Uint8Array(lh), dataBytes);
+
+      // Central directory header (46 + nameLen)
+      const ch = new ArrayBuffer(46 + nameBytes.length);
+      const cdv = new DataView(ch);
+      cdv.setUint32(0, 0x02014b50, true);
+      cdv.setUint16(4, 20, true);
+      cdv.setUint16(6, 20, true);
+      cdv.setUint16(8, 0x0800, true);
+      cdv.setUint16(10, 0, true);
+      cdv.setUint16(12, 0, true);
+      cdv.setUint16(14, 0x21, true);
+      cdv.setUint32(16, crc, true);
+      cdv.setUint32(20, len, true);
+      cdv.setUint32(24, len, true);
+      cdv.setUint16(28, nameBytes.length, true);
+      cdv.setUint16(30, 0, true);
+      cdv.setUint16(32, 0, true);
+      cdv.setUint16(34, 0, true);
+      cdv.setUint16(36, 0, true);
+      cdv.setUint32(38, 0, true);
+      cdv.setUint32(42, offset, true);
+      new Uint8Array(ch, 46).set(nameBytes);
+      centralParts.push(new Uint8Array(ch));
+
+      offset += 30 + nameBytes.length + len;
+    }
+
+    const centralSize = centralParts.reduce((s, a) => s + a.length, 0);
+    const end = new ArrayBuffer(22);
+    const edv = new DataView(end);
+    edv.setUint32(0, 0x06054b50, true);
+    edv.setUint16(4, 0, true);
+    edv.setUint16(6, 0, true);
+    edv.setUint16(8, files.length, true);
+    edv.setUint16(10, files.length, true);
+    edv.setUint32(12, centralSize, true);
+    edv.setUint32(16, offset, true);
+    edv.setUint16(20, 0, true);
+
+    const totalLen = offset + centralSize + 22;
+    const out = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const part of localParts) { out.set(part, pos); pos += part.length; }
+    for (const part of centralParts) { out.set(part, pos); pos += part.length; }
+    out.set(new Uint8Array(end), pos);
+    return out;
+  }
+
+  function buildXlsxBytes(sheets) {
+    const cleanSheets = sheets.map((s) => ({
+      name: sanitizeSheetName(s.name),
+      xml: buildSheetXml(s.rows, s.widths)
+    }));
+
+    const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+      + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
+      + `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`
+      + `<Default Extension="xml" ContentType="application/xml"/>`
+      + `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`
+      + `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`
+      + cleanSheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')
+      + `</Types>`;
+
+    const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+      + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+      + `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>`
+      + `</Relationships>`;
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+      + `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`
+      + `<sheets>`
+      + cleanSheets.map((s, i) => `<sheet name="${xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')
+      + `</sheets></workbook>`;
+
+    const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+      + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+      + cleanSheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')
+      + `<Relationship Id="rId${cleanSheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`
+      + `</Relationships>`;
+
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+      + `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+      + `<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0"/></numFmts>`
+      + `<fonts count="5">`
+      + `<font><sz val="11"/><name val="Calibri"/><color rgb="FF0F1F1D"/></font>`
+      + `<font><b/><sz val="14"/><name val="Calibri"/><color rgb="FF0F766E"/></font>`
+      + `<font><b/><sz val="11"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font>`
+      + `<font><b/><sz val="11"/><name val="Calibri"/><color rgb="FF0F1F1D"/></font>`
+      + `<font><i/><sz val="10"/><name val="Calibri"/><color rgb="FF526662"/></font>`
+      + `</fonts>`
+      + `<fills count="4">`
+      + `<fill><patternFill patternType="none"/></fill>`
+      + `<fill><patternFill patternType="gray125"/></fill>`
+      + `<fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/></patternFill></fill>`
+      + `<fill><patternFill patternType="solid"><fgColor rgb="FFE6F4F1"/></patternFill></fill>`
+      + `</fills>`
+      + `<borders count="2">`
+      + `<border><left/><right/><top/><bottom/><diagonal/></border>`
+      + `<border><left/><right/><top style="medium"><color rgb="FF0F766E"/></top><bottom style="thin"><color rgb="FF0F766E"/></bottom><diagonal/></border>`
+      + `</borders>`
+      + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
+      + `<cellXfs count="8">`
+      + `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` // 0 normal
+      + `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>` // 1 title
+      + `<xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>` // 2 header
+      + `<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` // 3 currency
+      + `<xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>` // 4 total text
+      + `<xf numFmtId="164" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>` // 5 total currency
+      + `<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1"/>` // 6 subtitle
+      + `<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>` // 7 bold label
+      + `</cellXfs>`
+      + `</styleSheet>`;
+
+    const files = [
+      { name: '[Content_Types].xml', data: contentTypes },
+      { name: '_rels/.rels', data: rootRels },
+      { name: 'xl/workbook.xml', data: workbookXml },
+      { name: 'xl/_rels/workbook.xml.rels', data: wbRels },
+      { name: 'xl/styles.xml', data: stylesXml },
+      ...cleanSheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.xml }))
+    ];
+    return createZipUint8(files);
+  }
+
+  function downloadBinaryFile(filename, uint8, mimeType) {
+    const blob = new Blob([uint8], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+  }
+
+  function getFYStartYear(dateStr) {
+    const [y, m] = String(dateStr || todayStr()).split('-').map(Number);
+    return (m >= 4) ? y : (y - 1);
+  }
+
+  function getAvailableYears(yearMode) {
+    const years = new Set();
+    const now = todayStr();
+    years.add(yearMode === 'fy' ? getFYStartYear(now) : Number(now.slice(0, 4)));
+    for (const c of state.clients) {
+      for (const p of Object.values(c.payments || {})) {
+        if (p && p.date) {
+          years.add(yearMode === 'fy' ? getFYStartYear(p.date) : Number(p.date.slice(0, 4)));
+        }
+      }
+    }
+    return Array.from(years).filter((y) => y >= 2000 && y <= 2100).sort((a, b) => b - a);
+  }
+
+  function buildExcelYearOptions(yearMode) {
+    const years = getAvailableYears(yearMode);
+    const selected = ui.excelYear || String(years[0]);
+    const opts = years.map((y) => {
+      const label = yearMode === 'fy' ? `FY ${y}–${String(y + 1).slice(-2)}` : `Year ${y}`;
+      return `<option value="${y}" ${String(y) === String(selected) ? 'selected' : ''}>${label}</option>`;
+    });
+    opts.push(`<option value="ALL" ${selected === 'ALL' ? 'selected' : ''}>All Years Combined</option>`);
+    return opts.join('');
+  }
+
+  function exportYearlyExcel(yearMode, yearKey) {
+    const isAll = yearKey === 'ALL';
+    const startYear = isAll ? null : Number(yearKey);
+    let rangeStart = '';
+    let rangeEnd = '';
+    let periodLabel = 'All Years Combined';
+    let fileLabel = 'All-Years';
+
+    if (!isAll) {
+      if (yearMode === 'fy') {
+        rangeStart = `${startYear}-04-01`;
+        rangeEnd = `${startYear + 1}-03-31`;
+        periodLabel = `FY ${startYear}-${String(startYear + 1).slice(-2)} (Apr ${startYear} to Mar ${startYear + 1})`;
+        fileLabel = `FY${startYear}-${String(startYear + 1).slice(-2)}`;
+      } else {
+        rangeStart = `${startYear}-01-01`;
+        rangeEnd = `${startYear}-12-31`;
+        periodLabel = `Calendar Year ${startYear} (Jan ${startYear} to Dec ${startYear})`;
+        fileLabel = `${startYear}`;
+      }
+    }
+
+    const inPeriod = (dateStr) => {
+      if (!dateStr) return false;
+      if (isAll) return true;
+      return dateStr >= rangeStart && dateStr <= rangeEnd;
+    };
+
+    const sortedClients = [...state.clients].sort((a, b) => a.order - b.order);
+    const entries = [];
+    const clientYearMap = {};
+    const monthlyMap = {};
+    const dateMap = {};
+
+    // Pre-seed all 12 months for a specific year so the statement always shows full 12 rows
+    if (!isAll) {
+      const firstYM = yearMode === 'fy' ? `${startYear}-04` : `${startYear}-01`;
+      for (let i = 0; i < 12; i++) {
+        const ym = addMonths(firstYM, i);
+        monthlyMap[ym] = { ym, gpay: 0, cash: 0, bank: 0, other: 0, discount: 0, total: 0, count: 0 };
+      }
+    }
+
+    let totGpay = 0;
+    let totCash = 0;
+    let totBank = 0;
+    let totOther = 0;
+    let totDisc = 0;
+    let totNet = 0;
+    let portfolioPending = 0;
+    let portfolioTarget = 0;
+
+    for (const c of sortedClients) {
+      const s = computeClientStats(c);
+      portfolioPending += s.totalPending;
+      portfolioTarget += s.totalTarget;
+      clientYearMap[c.id] = { gpay: 0, cash: 0, bankOther: 0, discount: 0, net: 0, monthsPaid: 0 };
+
+      for (let m = 1; m <= TENURE_MONTHS; m++) {
+        const p = c.payments && c.payments[String(m)];
+        if (!p || !inPeriod(p.date)) continue;
+        const amt = Number(p.amount) || 0;
+        const disc = Number(p.discount) || 0;
+        const mode = normalizeMode(p.mode);
+        const ym = p.date.slice(0, 7);
+        const info = getInstallmentMeta(c, m);
+
+        entries.push({
+          date: p.date,
+          order: c.order,
+          name: c.name,
+          accountNo: c.accountNo,
+          monthNum: m,
+          rdMonth: formatYMFull(info.ym),
+          mode,
+          amount: amt,
+          discount: disc,
+          credited: amt + disc,
+          note: p.note || ''
+        });
+
+        totNet += amt;
+        totDisc += disc;
+        const cy = clientYearMap[c.id];
+        cy.net += amt;
+        cy.discount += disc;
+        cy.monthsPaid++;
+        if (mode === 'GPay') { totGpay += amt; cy.gpay += amt; }
+        else if (mode === 'Cash') { totCash += amt; cy.cash += amt; }
+        else if (mode === 'Bank') { totBank += amt; cy.bankOther += amt; }
+        else { totOther += amt; cy.bankOther += amt; }
+
+        if (!monthlyMap[ym]) monthlyMap[ym] = { ym, gpay: 0, cash: 0, bank: 0, other: 0, discount: 0, total: 0, count: 0 };
+        const mr = monthlyMap[ym];
+        if (mode === 'GPay') mr.gpay += amt;
+        else if (mode === 'Cash') mr.cash += amt;
+        else if (mode === 'Bank') mr.bank += amt;
+        else mr.other += amt;
+        mr.discount += disc;
+        mr.total += amt;
+        mr.count++;
+
+        if (!dateMap[p.date]) dateMap[p.date] = { date: p.date, gpay: 0, cash: 0, bank: 0, other: 0, discount: 0, total: 0, count: 0 };
+        const dr = dateMap[p.date];
+        if (mode === 'GPay') dr.gpay += amt;
+        else if (mode === 'Cash') dr.cash += amt;
+        else if (mode === 'Bank') dr.bank += amt;
+        else dr.other += amt;
+        dr.discount += disc;
+        dr.total += amt;
+        dr.count++;
+      }
+    }
+
+    entries.sort((a, b) => a.date.localeCompare(b.date) || (a.order - b.order) || (a.monthNum - b.monthNum));
+    const monthlyRows = Object.values(monthlyMap).sort((a, b) => a.ym.localeCompare(b.ym));
+    const dateRows = Object.values(dateMap).sort((a, b) => a.date.localeCompare(b.date));
+
+    const hdr = (arr) => arr.map((v) => ({ v, s: 2 }));
+    const cur = (n) => ({ v: Math.round(Number(n) || 0), s: 3 });
+    const totText = (v) => ({ v, s: 4 });
+    const totCur = (n) => ({ v: Math.round(Number(n) || 0), s: 5 });
+
+    // Sheet 1: Yearly Summary
+    const s1Rows = [
+      [{ v: `RD Collect 60 — Yearly Statement Backup`, s: 1 }],
+      [{ v: `Period: ${periodLabel}   |   Generated: ${formatDateShort(todayStr())}`, s: 6 }],
+      [],
+      hdr(['Summary Metric', 'Amount / Value']),
+      [{ v: 'Total Active Clients', s: 7 }, sortedClients.length],
+      [{ v: 'Total Entries in Period', s: 7 }, entries.length],
+      [{ v: 'GPay Collected (Period)', s: 7 }, cur(totGpay)],
+      [{ v: 'Cash Collected (Period)', s: 7 }, cur(totCash)],
+      [{ v: 'Bank Collected (Period)', s: 7 }, cur(totBank)],
+      [{ v: 'Other Collected (Period)', s: 7 }, cur(totOther)],
+      [{ v: 'Yearly / Bulk Discounts Given', s: 7 }, cur(totDisc)],
+      [totText('Total Net Collected (Period)'), totCur(totNet)],
+      [{ v: 'Total RD Value Credited (Net + Discount)', s: 7 }, cur(totNet + totDisc)],
+      [{ v: 'Overall 60-Mo Portfolio Target', s: 7 }, cur(portfolioTarget)],
+      [{ v: 'Overall 60-Mo Total Pending (All Clients)', s: 7 }, cur(portfolioPending)],
+      [],
+      hdr(['Month', 'GPay (INR)', 'Cash (INR)', 'Bank (INR)', 'Other (INR)', 'Discount (INR)', 'Net Collected (INR)', 'Entries']),
+      ...monthlyRows.map((r) => [
+        formatYMFull(r.ym), cur(r.gpay), cur(r.cash), cur(r.bank), cur(r.other), cur(r.discount), cur(r.total), r.count
+      ]),
+      [
+        totText('TOTAL'), totCur(totGpay), totCur(totCash), totCur(totBank),
+        totCur(totOther), totCur(totDisc), totCur(totNet), { v: entries.length, s: 4 }
+      ]
+    ];
+
+    // Sheet 2: Client Statements
+    let sumCAllColl = 0;
+    let sumCAllDisc = 0;
+    let sumCAllPend = 0;
+    const s2Data = sortedClients.map((c) => {
+      const s = computeClientStats(c);
+      const cy = clientYearMap[c.id];
+      sumCAllColl += s.totalCollected;
+      sumCAllDisc += s.totalDiscount;
+      sumCAllPend += s.totalPending;
+      return [
+        c.order, c.name, c.accountNo, c.phone, cur(c.monthlyAmount), c.dueDay,
+        cur(cy.gpay), cur(cy.cash), cur(cy.bankOther), cur(cy.discount), cur(cy.net), cy.monthsPaid,
+        `${s.paidCount}/60`, cur(s.totalCollected), cur(s.totalDiscount), cur(s.totalPending),
+        s.lastCollectionDate ? formatDateShort(s.lastCollectionDate) : '—'
+      ];
+    });
+    const s2Rows = [
+      [{ v: `Client-Wise RD Statement — ${periodLabel}`, s: 1 }],
+      [],
+      hdr([
+        'No', 'Client Name', 'Account No', 'Phone', 'Monthly RD', 'Due Day',
+        'Year GPay', 'Year Cash', 'Year Bank/Other', 'Year Discount', 'Year Net Paid', 'Year Inst.',
+        'Total Paid Mo', 'All-Time Collected', 'All-Time Discount', '60-Mo Pending', 'Last Collection Date'
+      ]),
+      ...s2Data,
+      [
+        totText(''), totText('TOTAL'), totText(''), totText(''), totText(''), totText(''),
+        totCur(totGpay), totCur(totCash), totCur(totBank + totOther), totCur(totDisc), totCur(totNet), { v: entries.length, s: 4 },
+        totText(''), totCur(sumCAllColl), totCur(sumCAllDisc), totCur(sumCAllPend), totText('')
+      ]
+    ];
+
+    // Sheet 3: Date-Wise Register
+    const s3Rows = [
+      [{ v: `Date-Wise Collection Register — ${periodLabel}`, s: 1 }],
+      [],
+      hdr(['Collection Date', 'GPay (INR)', 'Cash (INR)', 'Bank (INR)', 'Other (INR)', 'Discount (INR)', 'Net Total (INR)', 'Entries']),
+      ...dateRows.map((r) => [
+        formatDateShort(r.date), cur(r.gpay), cur(r.cash), cur(r.bank), cur(r.other), cur(r.discount), cur(r.total), r.count
+      ]),
+      [
+        totText('TOTAL'), totCur(totGpay), totCur(totCash), totCur(totBank),
+        totCur(totOther), totCur(totDisc), totCur(totNet), { v: entries.length, s: 4 }
+      ]
+    ];
+
+    // Sheet 4: All Entries
+    const s4Rows = [
+      [{ v: `All Payment Transactions — ${periodLabel}`, s: 1 }],
+      [],
+      hdr(['Collection Date', 'Client #', 'Client Name', 'Account No', 'Month #', 'RD Month', 'Mode', 'Net Paid (INR)', 'Discount (INR)', 'RD Credited (INR)', 'Note']),
+      ...entries.map((e) => [
+        e.date, e.order, e.name, e.accountNo, `M${e.monthNum}`, e.rdMonth,
+        e.mode, cur(e.amount), cur(e.discount), cur(e.credited), e.note
+      ]),
+      [
+        totText('TOTAL'), totText(''), totText(`${entries.length} entries`), totText(''), totText(''), totText(''),
+        totText(''), totCur(totNet), totCur(totDisc), totCur(totNet + totDisc), totText('')
+      ]
+    ];
+
+    const bytes = buildXlsxBytes([
+      { name: 'Yearly Summary', rows: s1Rows, widths: [24, 15, 15, 14, 14, 15, 18, 10] },
+      { name: 'Client Statements', rows: s2Rows, widths: [6, 22, 12, 14, 12, 8, 13, 13, 15, 13, 14, 10, 12, 16, 15, 15, 18] },
+      { name: 'Date-Wise Register', rows: s3Rows, widths: [18, 14, 14, 14, 14, 15, 16, 10] },
+      { name: 'All Entries', rows: s4Rows, widths: [15, 9, 22, 12, 10, 16, 10, 15, 14, 16, 28] }
+    ]);
+
+    const fname = `RD-Statement-${fileLabel}.xlsx`;
+    downloadBinaryFile(fname, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    showToast(`Downloaded ${fname}`);
+  }
+
+  function exportClientsCSV() {
+    const headers = [
+      'No', 'Client Name', 'Account No', 'Phone', 'Monthly RD (INR)',
+      'Due Day', 'Start Date', 'Maturity Date', 'Paid Months (of 60)',
+      'Remaining Months', 'Total 60-Mo Value', 'Net Collected', 'Discount Given', 'Total Pending',
+      'Due Now', 'Last Collection Date', 'Notes'
+    ];
+    const rows = [headers.map(csvCell).join(',')];
+    const sorted = [...state.clients].sort((a, b) => a.order - b.order);
+    for (const c of sorted) {
+      const s = computeClientStats(c);
+      rows.push([
+        c.order, c.name, c.accountNo, c.phone, c.monthlyAmount,
+        c.dueDay, c.startDate, s.maturityDate, s.paidCount,
+        s.remainingMonths, s.totalTarget, s.totalCollected, s.totalDiscount, s.totalPending,
+        s.dueNowAmount, s.lastCollectionDate, c.notes
+      ].map(csvCell).join(','));
+    }
+    downloadFile(`RD-Clients-Summary-${todayStr()}.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
+    showToast('Exported client summary CSV');
+  }
+
+  function exportFullLedgerCSV() {
+    const headers = [
+      'No', 'Client Name', 'Account No', 'Installment #', 'Month',
+      'Due Date', 'Status', 'Collection Date', 'Net Paid (INR)', 'Discount (INR)', 'Mode', 'Note'
+    ];
+    const rows = [headers.map(csvCell).join(',')];
+    const sorted = [...state.clients].sort((a, b) => a.order - b.order);
+    for (const c of sorted) {
+      for (let m = 1; m <= TENURE_MONTHS; m++) {
+        const info = getInstallmentMeta(c, m);
+        rows.push([
+          c.order, c.name, c.accountNo, m, formatYMFull(info.ym),
+          info.dueDate, info.status,
+          info.payment ? info.payment.date : '',
+          info.payment ? info.payment.amount : '',
+          info.payment ? (Number(info.payment.discount) || 0) : '',
+          info.payment ? normalizeMode(info.payment.mode) : '',
+          info.payment ? info.payment.note : ''
+        ].map(csvCell).join(','));
+      }
+    }
+    downloadFile(`RD-Full-Ledger-60Mo-${todayStr()}.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
+    showToast('Exported full 60-month ledger CSV');
+  }
+
+  function exportSingleClientCSV(client) {
+    const headers = ['Installment #', 'Month', 'Due Date', 'Status', 'Collection Date', 'Net Paid (INR)', 'Discount (INR)', 'Mode', 'Note'];
+    const rows = [headers.map(csvCell).join(',')];
+    for (let m = 1; m <= TENURE_MONTHS; m++) {
+      const info = getInstallmentMeta(client, m);
+      rows.push([
+        m, formatYMFull(info.ym), info.dueDate, info.status,
+        info.payment ? info.payment.date : '',
+        info.payment ? info.payment.amount : client.monthlyAmount,
+        info.payment ? (Number(info.payment.discount) || 0) : 0,
+        info.payment ? normalizeMode(info.payment.mode) : '',
+        info.payment ? info.payment.note : ''
+      ].map(csvCell).join(','));
+    }
+    const safeName = client.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
+    downloadFile(`RD-${safeName}-60Mo.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
+    showToast(`Exported ${client.name} passbook CSV`);
+  }
+
+  function exportBackupJSON() {
+    const payload = {
+      app: 'RD Collect 60',
+      exportedAt: new Date().toISOString(),
+      version: 1,
+      clients: state.clients,
+      nextSeq: state.nextSeq
+    };
+    downloadFile(`RD-Collect-Backup-${todayStr()}.json`, JSON.stringify(payload, null, 2), 'application/json');
+    showToast('Backup JSON downloaded');
+  }
+
+  function handleImportJSON(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        if (!parsed || !Array.isArray(parsed.clients)) {
+          throw new Error('Invalid backup structure');
+        }
+        openConfirm(
+          'Restore Backup?',
+          `Load ${parsed.clients.length} client(s) from this backup file? Your current data will be replaced.`,
+          'Restore',
+          () => {
+            state.clients = parsed.clients;
+            state.nextSeq = Number(parsed.nextSeq) || (parsed.clients.length + 1);
+            ui.selectedClientId = null;
+            saveState();
+            switchTab('clients');
+            showToast(`Restored ${state.clients.length} clients`);
+          }
+        );
+      } catch (_) {
+        showToast('Invalid JSON backup file');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  /* -------------------- Install Prompt -------------------- */
+  function openInstallSheet() {
+    document.getElementById('install-prompt-box').classList.toggle('hidden', !ui.deferredInstallPrompt);
+    openSheet('sheet-install');
+  }
+
+  /* -------------------- Event Wiring -------------------- */
+  function bindEvents() {
+    // Bottom nav
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Top bar
+    document.getElementById('btn-back').addEventListener('click', () => {
+      ui.selectedClientId = null;
+      renderAll();
+    });
+    document.getElementById('btn-theme-toggle').addEventListener('click', toggleTheme);
+    document.getElementById('btn-quick-rename').addEventListener('click', openBulkEditSheet);
+
+    // FAB
+    document.getElementById('fab-add').addEventListener('click', () => openClientSheet(null));
+
+    // Tip dismiss
+    document.getElementById('btn-dismiss-tip').addEventListener('click', () => {
+      state.tipDismissed = true;
+      saveState();
+      document.getElementById('setup-tip').classList.add('hidden');
+    });
+
+    // Search & sort
+    const searchInp = document.getElementById('client-search');
+    const clearBtn = document.getElementById('btn-clear-search');
+    searchInp.addEventListener('input', () => {
+      ui.searchQuery = searchInp.value;
+      clearBtn.classList.toggle('hidden', !ui.searchQuery);
+      renderClientsTab();
+    });
+    clearBtn.addEventListener('click', () => {
+      ui.searchQuery = '';
+      searchInp.value = '';
+      clearBtn.classList.add('hidden');
+      renderClientsTab();
+    });
+    document.getElementById('client-sort').addEventListener('change', (e) => {
+      ui.clientSort = e.target.value;
+      renderClientsTab();
+    });
+
+    // Client filter chips
+    document.querySelectorAll('#client-filters .chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('#client-filters .chip').forEach((c) => c.classList.remove('active'));
+        chip.classList.add('active');
+        ui.clientFilter = chip.dataset.filter;
+        renderClientsTab();
+      });
+    });
+
+    // Collect month controls
+    document.getElementById('btn-prev-month').addEventListener('click', () => {
+      ui.collectYM = addMonths(ui.collectYM, -1);
+      renderCollectTab();
+    });
+    document.getElementById('btn-next-month').addEventListener('click', () => {
+      ui.collectYM = addMonths(ui.collectYM, 1);
+      renderCollectTab();
+    });
+    document.getElementById('btn-today-month').addEventListener('click', () => {
+      ui.collectYM = currentYM();
+      renderCollectTab();
+    });
+    document.getElementById('quick-collect-date').addEventListener('change', (e) => {
+      ui.quickCollectDate = e.target.value || todayStr();
+    });
+    document.querySelectorAll('#quick-mode-toggle .qmt-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.quickCollectMode = btn.dataset.qmode;
+        renderCollectTab();
+      });
+    });
+    document.querySelectorAll('#collect-filters .chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('#collect-filters .chip').forEach((c) => c.classList.remove('active'));
+        chip.classList.add('active');
+        ui.collectFilter = chip.dataset.cfilter;
+        renderCollectTab();
+      });
+    });
+
+    // History controls
+    document.querySelectorAll('[data-hmode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.historyMode = btn.dataset.hmode;
+        renderHistoryTab();
+      });
+    });
+    document.querySelectorAll('#history-mode-filters .chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        ui.historyModeFilter = chip.dataset.hmfilter;
+        renderHistoryTab();
+      });
+    });
+    document.getElementById('btn-hist-prev').addEventListener('click', () => {
+      if (ui.historyMode === 'day') ui.historyDate = addDays(ui.historyDate, -1);
+      else if (ui.historyMode === 'month') ui.historyMonth = addMonths(ui.historyMonth, -1);
+      renderHistoryTab();
+    });
+    document.getElementById('btn-hist-next').addEventListener('click', () => {
+      if (ui.historyMode === 'day') ui.historyDate = addDays(ui.historyDate, 1);
+      else if (ui.historyMode === 'month') ui.historyMonth = addMonths(ui.historyMonth, 1);
+      renderHistoryTab();
+    });
+    document.getElementById('history-date-input').addEventListener('change', (e) => {
+      ui.historyDate = e.target.value || todayStr();
+      renderHistoryTab();
+    });
+    document.getElementById('history-month-input').addEventListener('change', (e) => {
+      ui.historyMonth = e.target.value || currentYM();
+      renderHistoryTab();
+    });
+    document.getElementById('btn-history-today').addEventListener('click', () => {
+      ui.historyDate = todayStr();
+      ui.historyMonth = currentYM();
+      renderHistoryTab();
+    });
+
+    // Delegated clicks inside main content
+    document.getElementById('main-content').addEventListener('click', (e) => {
+      const jumpDate = e.target.closest('[data-jump-date]');
+      if (jumpDate && jumpDate.dataset.jumpDate && jumpDate.dataset.jumpDate !== 'No date') {
+        ui.historyMode = 'day';
+        ui.historyDate = jumpDate.dataset.jumpDate;
+        renderHistoryTab();
+        return;
+      }
+      const jumpMonth = e.target.closest('[data-jump-month]');
+      if (jumpMonth && jumpMonth.dataset.jumpMonth && jumpMonth.dataset.jumpMonth !== 'Unknown') {
+        ui.historyMode = 'month';
+        ui.historyMonth = jumpMonth.dataset.jumpMonth;
+        renderHistoryTab();
+        return;
+      }
+      const quickBtn = e.target.closest('[data-quick-collect]');
+      if (quickBtn) {
+        e.stopPropagation();
+        openPaymentSheet(quickBtn.dataset.quickCollect, Number(quickBtn.dataset.month));
+        return;
+      }
+      const instantBtn = e.target.closest('[data-instant-collect]');
+      if (instantBtn) {
+        e.stopPropagation();
+        instantCollect(instantBtn.dataset.instantCollect, Number(instantBtn.dataset.month));
+        return;
+      }
+      const payBtn = e.target.closest('[data-open-payment]');
+      if (payBtn) {
+        e.stopPropagation();
+        openPaymentSheet(payBtn.dataset.openPayment, Number(payBtn.dataset.month));
+        return;
+      }
+      const openBtn = e.target.closest('[data-open-client]');
+      if (openBtn) {
+        openClientDetail(openBtn.dataset.openClient);
+      }
+    });
+
+    // Sheet close handlers
+    document.getElementById('sheet-backdrop').addEventListener('click', () => closeAllSheets());
+    document.querySelectorAll('[data-close-sheet]').forEach((b) => {
+      b.addEventListener('click', () => closeAllSheets());
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeAllSheets();
+    });
+
+    // Client form
+    document.getElementById('form-client').addEventListener('submit', saveClientForm);
+    ['cf-amount', 'cf-start-date', 'cf-prepaid'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', updateClientFormPreview);
+    });
+    document.getElementById('btn-delete-client').addEventListener('click', () => {
+      const id = document.getElementById('cf-id').value;
+      closeAllSheets();
+      if (id) confirmDeleteClient(id);
+    });
+
+    // Payment form
+    document.getElementById('form-payment').addEventListener('submit', savePaymentForm);
+    document.getElementById('pf-amount').addEventListener('input', updatePaymentCreditPreview);
+    document.getElementById('pf-discount').addEventListener('input', updatePaymentCreditPreview);
+    document.getElementById('btn-unpay').addEventListener('click', unpayCurrentInstallment);
+    document.querySelectorAll('#pf-mode-pills .mode-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        document.querySelectorAll('#pf-mode-pills .mode-pill').forEach((p) => p.classList.remove('active'));
+        pill.classList.add('active');
+      });
+    });
+
+    // Bulk / Yearly pay form
+    document.getElementById('form-bulk-pay').addEventListener('submit', saveBulkPay);
+    ['bp-from', 'bp-to'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', () => {
+        updateBulkPresetHighlight();
+        updateBulkPayPreview();
+      });
+    });
+    document.getElementById('bp-disc-type').addEventListener('change', () => {
+      const dt = document.getElementById('bp-disc-type').value;
+      const dv = document.getElementById('bp-disc-val');
+      if (dt === 'percent' && (Number(dv.value) || 0) === 0) dv.value = '5';
+      else if (dt === 'none') dv.value = '0';
+      updateBulkPayPreview();
+    });
+    document.getElementById('bp-disc-val').addEventListener('input', updateBulkPayPreview);
+    document.querySelectorAll('#bp-presets .preset-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const count = Number(btn.dataset.months) || 12;
+        const from = Math.max(1, Math.min(TENURE_MONTHS, Number(document.getElementById('bp-from').value) || 1));
+        document.getElementById('bp-to').value = Math.min(TENURE_MONTHS, from + count - 1);
+        updateBulkPresetHighlight();
+        updateBulkPayPreview();
+      });
+    });
+    document.querySelectorAll('#bp-mode-pills .mode-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        document.querySelectorAll('#bp-mode-pills .mode-pill').forEach((p) => p.classList.remove('active'));
+        pill.classList.add('active');
+      });
+    });
+
+    // Bulk edit save
+    document.getElementById('btn-save-bulk-edit').addEventListener('click', saveBulkEdit);
+
+    // Confirm OK
+    document.getElementById('btn-confirm-ok').addEventListener('click', () => {
+      const cb = ui.confirmCallback;
+      ui.confirmCallback = null;
+      closeAllSheets();
+      if (typeof cb === 'function') cb();
+    });
+
+    // Import JSON file
+    document.getElementById('input-import-json').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      handleImportJSON(file);
+    });
+
+    // Toast undo
+    document.getElementById('toast-undo').addEventListener('click', () => {
+      if (typeof ui.undoAction === 'function') {
+        const fn = ui.undoAction;
+        ui.undoAction = null;
+        fn();
+      }
+      document.getElementById('toast').classList.add('hidden');
+    });
+
+    // Native PWA Install prompt (Android Chrome)
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      ui.deferredInstallPrompt = e;
+    });
+    document.getElementById('btn-native-install').addEventListener('click', async () => {
+      if (!ui.deferredInstallPrompt) return;
+      ui.deferredInstallPrompt.prompt();
+      try { await ui.deferredInstallPrompt.userChoice; } catch (_) {}
+      ui.deferredInstallPrompt = null;
+      closeAllSheets();
+    });
+  }
+
+  /* -------------------- Register Service Worker -------------------- */
+  function registerSW() {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => { /* ignore on file:// */ });
+    }
+  }
+
+  /* -------------------- Init -------------------- */
+  function init() {
+    ui.collectYM = currentYM();
+    ui.quickCollectDate = todayStr();
+    ui.historyDate = todayStr();
+    ui.historyMonth = currentYM();
+    loadState();
+    applyTheme();
+    bindEvents();
+    renderAll();
+    registerSW();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
