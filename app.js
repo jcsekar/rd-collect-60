@@ -205,9 +205,49 @@
       monthlyAmount: Math.max(0, Number(c && c.monthlyAmount) || 0),
       dueDay: Math.max(1, Math.min(31, Number(c && c.dueDay) || 1)),
       startDate: (c && c.startDate) ? String(c.startDate) : todayStr(),
+      familyHead: String((c && c.familyHead) || '').trim(),
+      status: (c && c.status === 'discontinued') ? 'discontinued' : 'active',
       notes: String((c && c.notes) || ''),
       payments: (c && c.payments && typeof c.payments === 'object' && !Array.isArray(c.payments)) ? c.payments : {}
     };
+  }
+
+  function isDiscontinued(client) {
+    return Boolean(client && client.status === 'discontinued');
+  }
+
+  function getClientStatusLabel(client, stats) {
+    if (isDiscontinued(client)) return 'Discontinued';
+    if (stats && stats.isCompleted) return 'Completed';
+    return 'Active';
+  }
+
+  function familyKey(name) {
+    return String(name || '').trim().toLowerCase();
+  }
+
+  function getFamilyGroups(opts) {
+    const o = opts || {};
+    const map = {};
+    for (const c of state.clients) {
+      const head = String(c.familyHead || '').trim();
+      if (!head) continue;
+      if (o.activeOnly && isDiscontinued(c)) continue;
+      const key = familyKey(head);
+      if (!map[key]) map[key] = { key, head, clients: [] };
+      map[key].clients.push(c);
+    }
+    return Object.values(map)
+      .map((g) => ({ ...g, clients: g.clients.sort((a, b) => a.order - b.order) }))
+      .filter((g) => !o.minCount || g.clients.length >= o.minCount)
+      .sort((a, b) => a.head.localeCompare(b.head));
+  }
+
+  function populateFamilyDatalist() {
+    const dl = document.getElementById('family-head-list');
+    if (!dl) return;
+    const heads = getFamilyGroups().map((g) => g.head);
+    dl.innerHTML = heads.map((h) => `<option value="${esc(h)}"></option>`).join('');
   }
 
   function saveState() {
@@ -365,22 +405,28 @@
     let overdueClientsCount = 0;
     let paidThisMonthCount = 0;
     let completedCount = 0;
+    let discontinuedCount = 0;
     let modeTotals = { GPay: 0, Cash: 0, Bank: 0, Other: 0 };
     let dueDayCounts = { '1–5': 0, '6–10': 0, '11–15': 0, '16–20': 0, '21–25': 0, '26–31': 0 };
     const monthlyMap = {}; // ym -> { ym, gpay, cash, bank, other, discount, total, count }
 
     for (const c of state.clients) {
       const s = computeClientStats(c, curYM);
+      const discAcc = isDiscontinued(c);
       totalTarget += s.totalTarget;
       totalCollected += s.totalCollected;
       totalDiscount += s.totalDiscount;
       totalPending += s.totalPending;
-      totalDueNow += s.dueNowAmount;
-      if (!s.isCompleted) monthlyExpected += Number(c.monthlyAmount) || 0;
-      if (s.dueTodayOrOverdueCount > 0) dueClientsCount++;
-      if (s.overdueCount > 0) overdueClientsCount++;
-      if (s.paidThisMonth) paidThisMonthCount++;
-      if (s.isCompleted) completedCount++;
+      if (discAcc) {
+        discontinuedCount++;
+      } else {
+        totalDueNow += s.dueNowAmount;
+        if (!s.isCompleted) monthlyExpected += Number(c.monthlyAmount) || 0;
+        if (s.dueTodayOrOverdueCount > 0) dueClientsCount++;
+        if (s.overdueCount > 0) overdueClientsCount++;
+        if (s.paidThisMonth) paidThisMonthCount++;
+        if (s.isCompleted) completedCount++;
+      }
 
       const d = Number(c.dueDay) || 1;
       if (d <= 5) dueDayCounts['1–5']++;
@@ -432,6 +478,7 @@
       overdueClientsCount,
       paidThisMonthCount,
       completedCount,
+      discontinuedCount,
       modeTotals,
       dueDayCounts,
       monthlyBreakdown
@@ -589,23 +636,57 @@
 
     // Filter counts
     const allStats = state.clients.map((c) => ({ client: c, stats: computeClientStats(c) }));
+    const completedClients = allStats.filter((x) => !isDiscontinued(x.client) && x.stats.isCompleted);
+    const discontinuedClients = allStats.filter((x) => isDiscontinued(x.client));
+    const familyCount = getFamilyGroups().length;
+    const familySizeMap = {};
+    for (const g of getFamilyGroups()) familySizeMap[g.key] = g.clients.length;
+
     document.getElementById('cnt-all').textContent = allStats.length;
-    document.getElementById('cnt-due').textContent = allStats.filter((x) => x.stats.dueTodayOrOverdueCount > 0).length;
-    document.getElementById('cnt-pending').textContent = allStats.filter((x) => x.stats.totalPending > 0).length;
-    document.getElementById('cnt-paid').textContent = allStats.filter((x) => x.stats.paidThisMonth).length;
-    document.getElementById('cnt-done').textContent = allStats.filter((x) => x.stats.isCompleted).length;
+    document.getElementById('cnt-due').textContent = allStats.filter((x) => !isDiscontinued(x.client) && x.stats.dueTodayOrOverdueCount > 0).length;
+    document.getElementById('cnt-pending').textContent = allStats.filter((x) => !isDiscontinued(x.client) && x.stats.totalPending > 0).length;
+    document.getElementById('cnt-families').textContent = familyCount;
+    document.getElementById('cnt-paid').textContent = allStats.filter((x) => !isDiscontinued(x.client) && x.stats.paidThisMonth).length;
+    document.getElementById('cnt-done').textContent = completedClients.length;
+    document.getElementById('cnt-discontinued').textContent = discontinuedClients.length;
+
+    // Bulk delete bar for Completed / Discontinued filters
+    const bulkActionEl = document.getElementById('clients-bulk-action');
+    if (ui.clientFilter === 'completed' && completedClients.length > 0) {
+      bulkActionEl.innerHTML = `
+        <div class="bulk-delete-bar">
+          <span>${completedClients.length} completed account(s) (60/60 paid)</span>
+          <button type="button" class="btn btn-danger-soft btn-xs" id="btn-delete-all-completed">Delete All</button>
+        </div>
+      `;
+      document.getElementById('btn-delete-all-completed').addEventListener('click', () => confirmDeleteByType('completed'));
+    } else if (ui.clientFilter === 'discontinued' && discontinuedClients.length > 0) {
+      bulkActionEl.innerHTML = `
+        <div class="bulk-delete-bar">
+          <span>${discontinuedClients.length} discontinued account(s)</span>
+          <button type="button" class="btn btn-danger-soft btn-xs" id="btn-delete-all-discontinued">Delete All</button>
+        </div>
+      `;
+      document.getElementById('btn-delete-all-discontinued').addEventListener('click', () => confirmDeleteByType('discontinued'));
+    } else {
+      bulkActionEl.innerHTML = '';
+    }
 
     // Apply search
     const q = ui.searchQuery.trim().toLowerCase();
     let list = allStats.filter(({ client, stats }) => {
+      const discAcc = isDiscontinued(client);
       if (q) {
-        const hay = `${client.order} ${client.name} ${client.accountNo} ${client.phone} ${client.notes}`.toLowerCase();
+        const statusWord = getClientStatusLabel(client, stats);
+        const hay = `${client.order} ${client.name} ${client.familyHead} ${client.accountNo} ${client.phone} ${client.notes} ${statusWord}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      if (ui.clientFilter === 'due') return stats.dueTodayOrOverdueCount > 0;
-      if (ui.clientFilter === 'pending') return stats.totalPending > 0;
-      if (ui.clientFilter === 'paidMonth') return stats.paidThisMonth;
-      if (ui.clientFilter === 'completed') return stats.isCompleted;
+      if (ui.clientFilter === 'due') return !discAcc && stats.dueTodayOrOverdueCount > 0;
+      if (ui.clientFilter === 'pending') return !discAcc && stats.totalPending > 0;
+      if (ui.clientFilter === 'families') return Boolean(client.familyHead);
+      if (ui.clientFilter === 'paidMonth') return !discAcc && stats.paidThisMonth;
+      if (ui.clientFilter === 'completed') return !discAcc && stats.isCompleted;
+      if (ui.clientFilter === 'discontinued') return discAcc;
       return true;
     });
 
@@ -633,16 +714,22 @@
     }
 
     container.innerHTML = list.map(({ client, stats }) => {
-      const cardCls = stats.overdueCount > 0
-        ? 'is-overdue'
-        : stats.dueTodayOrOverdueCount > 0
-          ? 'is-due'
-          : stats.paidThisMonth
-            ? 'is-paid-month'
-            : '';
+      const discAcc = isDiscontinued(client);
+      const famSize = client.familyHead ? (familySizeMap[familyKey(client.familyHead)] || 1) : 0;
+      const cardCls = discAcc
+        ? 'is-discontinued'
+        : stats.overdueCount > 0
+          ? 'is-overdue'
+          : stats.dueTodayOrOverdueCount > 0
+            ? 'is-due'
+            : stats.paidThisMonth
+              ? 'is-paid-month'
+              : '';
 
       let statusBadge = '';
-      if (stats.isCompleted) {
+      if (discAcc) {
+        statusBadge = `<span class="status-pill discontinued">Discontinued</span>`;
+      } else if (stats.isCompleted) {
         statusBadge = `<span class="status-pill paid">✓ 60/60 Done</span>`;
       } else if (stats.overdueCount > 0) {
         statusBadge = `<span class="status-pill overdue">${stats.overdueCount} Overdue</span>`;
@@ -654,15 +741,23 @@
         statusBadge = `<span class="status-pill upcoming">Due ${ordinal(client.dueDay)}</span>`;
       }
 
+      const familyBadge = client.familyHead
+        ? `<span class="family-pill">Family: ${esc(client.familyHead)}${famSize > 1 ? ` (${famSize})` : ''}</span>`
+        : '';
+
       const lastText = stats.lastCollectionDate
         ? `Last: ${formatDateShort(stats.lastCollectionDate)}`
         : 'No collection yet';
 
-      const quickBtn = stats.isCompleted
-        ? `<span class="status-pill paid">Matured</span>`
-        : `<button class="btn btn-primary btn-xs" data-quick-collect="${esc(client.id)}" data-month="${stats.nextUnpaidMonth}">
-             Collect M${stats.nextUnpaidMonth}
-           </button>`;
+      const actionBtns = [];
+      if (discAcc || stats.isCompleted) {
+        actionBtns.push(`<button class="btn btn-danger-soft btn-xs" data-delete-client="${esc(client.id)}">Delete</button>`);
+      } else {
+        if (client.familyHead && famSize > 1) {
+          actionBtns.push(`<button class="btn btn-soft btn-xs" data-open-family-pay="${esc(client.familyHead)}">Family</button>`);
+        }
+        actionBtns.push(`<button class="btn btn-primary btn-xs" data-quick-collect="${esc(client.id)}" data-month="${stats.nextUnpaidMonth}">Collect M${stats.nextUnpaidMonth}</button>`);
+      }
 
       return `
         <article class="client-card ${cardCls}" data-open-client="${esc(client.id)}">
@@ -674,6 +769,7 @@
                 ${client.accountNo ? `<span>${esc(client.accountNo)}</span> •` : ''}
                 <span>Due ${ordinal(client.dueDay)}</span>
                 ${statusBadge}
+                ${familyBadge}
               </div>
             </div>
             <div class="cc-amount-box">
@@ -694,11 +790,11 @@
 
           <div class="cc-bottom">
             <div class="cc-pending-block">
-              <div class="cc-pending-label">Total Pending (60 Mo)</div>
+              <div class="cc-pending-label">${discAcc ? 'Balance at Stop' : 'Total Pending (60 Mo)'}</div>
               <div class="cc-pending-val tabular ${stats.totalPending === 0 ? 'zero' : ''}">${formatINR(stats.totalPending)}</div>
             </div>
             <div class="cc-actions">
-              ${quickBtn}
+              ${actionBtns.join('')}
             </div>
           </div>
         </article>
@@ -728,6 +824,7 @@
     let unpaidCount = 0;
 
     for (const c of state.clients) {
+      if (isDiscontinued(c)) continue;
       const s = computeClientStats(c, ui.collectYM);
       if (!s.refMonthNum) continue; // not active in selected month
       const isPaid = Boolean(s.refPayment);
@@ -783,6 +880,42 @@
       </div>
     `;
 
+    // Render Family Group single-entry cards at top of Collect tab
+    const famWrap = document.getElementById('collect-families');
+    const famGroups = getFamilyGroups({ activeOnly: true, minCount: 2 }).map((g) => {
+      const unpaidMembers = g.clients
+        .map((c) => ({ client: c, stats: computeClientStats(c, ui.collectYM) }))
+        .filter((x) => x.stats.refMonthNum && !x.stats.refPayment);
+      const totalUnpaid = unpaidMembers.reduce((sum, x) => sum + (Number(x.client.monthlyAmount) || 0), 0);
+      return { head: g.head, totalMembers: g.clients.length, unpaidMembers, totalUnpaid };
+    }).filter((g) => g.unpaidMembers.length > 0 && (ui.collectFilter === 'unpaid' || ui.collectFilter === 'dueToday' || ui.collectFilter === 'all'));
+
+    if (famWrap) {
+      famWrap.innerHTML = famGroups.length > 0
+        ? `
+          <div class="family-collect-wrap">
+            <div class="family-collect-heading">Family Groups — Single-Entry Receipt (${famGroups.length})</div>
+            ${famGroups.map((g) => `
+              <div class="family-card">
+                <div class="family-card-left">
+                  <div class="family-card-title">
+                    <span>${esc(g.head)}</span>
+                    <span class="family-pill">${g.unpaidMembers.length}/${g.totalMembers} unpaid</span>
+                  </div>
+                  <div class="family-card-members tabular">
+                    ${g.unpaidMembers.map((x) => `${esc(x.client.name)} M${x.stats.refMonthNum} (${formatINR(x.client.monthlyAmount)})`).join(' • ')}
+                  </div>
+                </div>
+                <button type="button" class="btn btn-primary btn-xs" data-open-family-pay="${esc(g.head)}" data-use-collect-ym="1">
+                  Collect ${formatINR(g.totalUnpaid)}
+                </button>
+              </div>
+            `).join('')}
+          </div>
+        `
+        : '';
+    }
+
     const container = document.getElementById('collect-list');
     if (rows.length === 0) {
       container.innerHTML = `
@@ -812,10 +945,11 @@
         : `<button class="btn btn-outline btn-xs" data-open-payment="${esc(client.id)}" data-month="${mNum}" title="Pick date & mode">More</button>
            <button class="btn btn-primary btn-xs" data-instant-collect="${esc(client.id)}" data-month="${mNum}">${esc(ui.quickCollectMode)} ${formatINR(client.monthlyAmount)}</button>`;
 
+      const famPill = client.familyHead ? `<span class="family-pill">${esc(client.familyHead)}</span>` : '';
       return `
         <div class="collect-row ${cls}">
           <div class="collect-row-left" data-open-client="${esc(client.id)}">
-            <div class="collect-row-title">${pad2(client.order)}. ${esc(client.name)}</div>
+            <div class="collect-row-title">${pad2(client.order)}. ${esc(client.name)} ${famPill}</div>
             <div class="collect-row-meta tabular">${meta}</div>
           </div>
           <div class="collect-row-actions">
@@ -1044,16 +1178,39 @@
       return;
     }
 
-    // Group entries visually by date
+    // Group entries visually by date, collapsing Family Receipts (shared receiptId) into single rows
     const groups = [];
     let currentGroup = null;
     for (const e of entries) {
       const dk = e.date || 'No date';
       if (!currentGroup || currentGroup.date !== dk) {
-        currentGroup = { date: dk, gpay: 0, cash: 0, total: 0, disc: 0, items: [] };
+        currentGroup = { date: dk, gpay: 0, cash: 0, total: 0, disc: 0, items: [], famMap: {} };
         groups.push(currentGroup);
       }
-      currentGroup.items.push(e);
+      const rid = e.payment && e.payment.receiptId ? String(e.payment.receiptId) : '';
+      if (rid) {
+        if (!currentGroup.famMap[rid]) {
+          const famRow = {
+            isFamily: true,
+            receiptId: rid,
+            familyHead: e.payment.familyHead || e.client.familyHead || 'Family',
+            date: e.date,
+            mode: e.mode,
+            note: e.payment.note || '',
+            amount: 0,
+            discount: 0,
+            members: []
+          };
+          currentGroup.famMap[rid] = famRow;
+          currentGroup.items.push(famRow);
+        }
+        const fr = currentGroup.famMap[rid];
+        fr.amount += e.amount;
+        fr.discount += e.discount;
+        fr.members.push(e);
+      } else {
+        currentGroup.items.push(e);
+      }
       if (e.mode === 'GPay') currentGroup.gpay += e.amount;
       else if (e.mode === 'Cash') currentGroup.cash += e.amount;
       currentGroup.total += e.amount;
@@ -1071,21 +1228,43 @@
           </span>
         </div>
       ` : ''}
-      ${g.items.map((e) => `
-        <div class="history-row" data-open-payment="${esc(e.client.id)}" data-month="${e.monthNum}">
-          <div class="history-left">
-            <div class="history-name">${pad2(e.client.order)}. ${esc(e.client.name)}</div>
-            <div class="history-meta tabular">
-              <span>${formatDateShort(e.date)}</span>
-              <span>• M${e.monthNum}/60</span>
-              <span class="status-pill mode-${esc(e.mode)}">${esc(e.mode)}</span>
-              ${e.discount > 0 ? `<span class="status-pill disc-pill">-${formatINR(e.discount)} disc</span>` : ''}
-              ${e.payment.note ? `<span>• ${esc(e.payment.note)}</span>` : ''}
+      ${g.items.map((item) => {
+        if (item.isFamily) {
+          const first = item.members[0];
+          return `
+            <div class="history-row" data-open-payment="${esc(first.client.id)}" data-month="${first.monthNum}">
+              <div class="history-left">
+                <div class="history-name">${esc(item.familyHead)} <span class="family-pill">Family Receipt • ${item.members.length} A/Cs</span></div>
+                <div class="history-meta tabular">
+                  <span>${formatDateShort(item.date)}</span>
+                  <span class="status-pill mode-${esc(item.mode)}">${esc(item.mode)}</span>
+                  ${item.discount > 0 ? `<span class="status-pill disc-pill">-${formatINR(item.discount)} disc</span>` : ''}
+                  ${item.note ? `<span>• ${esc(item.note)}</span>` : ''}
+                </div>
+                <div class="hist-family-members tabular">
+                  ${item.members.map((m) => `${esc(m.client.name)} M${m.monthNum} (${formatINR(m.amount)})`).join(' • ')}
+                </div>
+              </div>
+              <div class="history-amount tabular">${formatINR(item.amount)}</div>
             </div>
+          `;
+        }
+        return `
+          <div class="history-row" data-open-payment="${esc(item.client.id)}" data-month="${item.monthNum}">
+            <div class="history-left">
+              <div class="history-name">${pad2(item.client.order)}. ${esc(item.client.name)}</div>
+              <div class="history-meta tabular">
+                <span>${formatDateShort(item.date)}</span>
+                <span>• M${item.monthNum}/60</span>
+                <span class="status-pill mode-${esc(item.mode)}">${esc(item.mode)}</span>
+                ${item.discount > 0 ? `<span class="status-pill disc-pill">-${formatINR(item.discount)} disc</span>` : ''}
+                ${item.payment.note ? `<span>• ${esc(item.payment.note)}</span>` : ''}
+              </div>
+            </div>
+            <div class="history-amount tabular">${formatINR(item.amount)}</div>
           </div>
-          <div class="history-amount tabular">${formatINR(e.amount)}</div>
-        </div>
-      `).join('')}
+        `;
+      }).join('')}
     `).join('');
   }
 
@@ -1267,6 +1446,8 @@
       <div class="section-card">
         <h3 class="section-title">Android App & Preferences</h3>
         <div class="action-stack">
+          ${p.completedCount > 0 ? `<button class="btn btn-danger-soft btn-block" id="sum-del-completed">Delete Completed Accounts (${p.completedCount})</button>` : ''}
+          ${p.discontinuedCount > 0 ? `<button class="btn btn-danger-soft btn-block" id="sum-del-discontinued">Delete Discontinued Accounts (${p.discontinuedCount})</button>` : ''}
           <button class="btn btn-soft btn-block" id="sum-install-guide">Install on Android Home Screen</button>
           <button class="btn btn-outline btn-block" id="sum-toggle-theme">Switch to ${state.theme === 'dark' ? 'Light' : 'Dark'} Mode</button>
           <button class="btn btn-danger-soft btn-block" id="sum-reset-data">Reset to 50 Blank Client Slots</button>
@@ -1294,6 +1475,10 @@
     document.getElementById('sum-export-ledger').addEventListener('click', exportFullLedgerCSV);
     document.getElementById('sum-backup-json').addEventListener('click', exportBackupJSON);
     document.getElementById('sum-restore-json').addEventListener('click', () => document.getElementById('input-import-json').click());
+    const delCompBtn = document.getElementById('sum-del-completed');
+    if (delCompBtn) delCompBtn.addEventListener('click', () => confirmDeleteByType('completed'));
+    const delDiscBtn = document.getElementById('sum-del-discontinued');
+    if (delDiscBtn) delDiscBtn.addEventListener('click', () => confirmDeleteByType('discontinued'));
     document.getElementById('sum-install-guide').addEventListener('click', openInstallSheet);
     document.getElementById('sum-toggle-theme').addEventListener('click', toggleTheme);
     document.getElementById('sum-reset-data').addEventListener('click', confirmResetAll);
@@ -1382,6 +1567,12 @@
       passbookBody = `<div class="month-list">${rows.join('')}</div>`;
     }
 
+    const discAcc = isDiscontinued(client);
+    const famGroup = client.familyHead
+      ? getFamilyGroups().find((g) => g.key === familyKey(client.familyHead))
+      : null;
+    const famSize = famGroup ? famGroup.clients.length : 0;
+
     document.getElementById('detail-content').innerHTML = `
       <div class="detail-header-card">
         <div class="detail-name-row">
@@ -1391,6 +1582,8 @@
               #${pad2(client.order)}
               ${client.accountNo ? ` • A/C: ${esc(client.accountNo)}` : ''}
               ${client.phone ? ` • ${esc(client.phone)}` : ''}
+              ${discAcc ? ` <span class="status-pill discontinued">Discontinued</span>` : ''}
+              ${client.familyHead ? ` <span class="family-pill">Family: ${esc(client.familyHead)}${famSize > 1 ? ` (${famSize})` : ''}</span>` : ''}
             </div>
             <div class="detail-sub tabular">
               Due: ${ordinal(client.dueDay)} of month • Start: ${formatDateShort(client.startDate)} • Maturity: ${formatDateShort(s.maturityDate)}
@@ -1435,15 +1628,17 @@
       </div>
 
       <div class="detail-action-grid">
-        <button class="btn btn-primary btn-sm" id="det-collect-next" ${s.isCompleted ? 'disabled style="opacity:0.5"' : ''}>
-          ${s.isCompleted ? '✓ Completed' : `+ Collect M${s.nextUnpaidMonth}`}
+        <button class="btn btn-primary btn-sm" id="det-collect-next" ${s.isCompleted || discAcc ? 'disabled style="opacity:0.5"' : ''}>
+          ${discAcc ? 'Discontinued' : s.isCompleted ? '✓ Completed' : `+ Collect M${s.nextUnpaidMonth}`}
         </button>
-        <button class="btn btn-soft btn-sm" id="det-bulk-pay" ${s.isCompleted ? 'disabled style="opacity:0.5"' : ''}>
+        <button class="btn btn-soft btn-sm" id="det-bulk-pay" ${s.isCompleted || discAcc ? 'disabled style="opacity:0.5"' : ''}>
           ★ Yearly / Bulk Pay
         </button>
+        ${client.familyHead && famSize > 1 && !discAcc ? `<button class="btn btn-soft btn-sm" id="det-family-pay" style="grid-column:1 / -1">Collect Family: ${esc(client.familyHead)} (${famSize} A/Cs)</button>` : ''}
         <button class="btn btn-primary btn-sm" id="det-export-xlsx" style="background:var(--paid);border-color:var(--paid)">Passbook Excel (.xlsx)</button>
         <button class="btn btn-outline btn-sm" id="det-export-csv">Export Passbook CSV</button>
-        <button class="btn btn-outline btn-sm" id="det-copy-wa" style="grid-column:1 / -1">Copy WhatsApp Text</button>
+        <button class="btn btn-outline btn-sm" id="det-copy-wa" ${s.isCompleted || discAcc ? '' : 'style="grid-column:1 / -1"'}>Copy WhatsApp Text</button>
+        ${s.isCompleted || discAcc ? `<button class="btn btn-danger-soft btn-sm" id="det-delete-client">Delete Account</button>` : ''}
       </div>
 
       <div class="passbook-card">
@@ -1463,6 +1658,10 @@
       if (s.nextUnpaidMonth) openPaymentSheet(client.id, s.nextUnpaidMonth);
     });
     document.getElementById('det-bulk-pay').addEventListener('click', () => openBulkPaySheet(client.id));
+    const famPayBtn = document.getElementById('det-family-pay');
+    if (famPayBtn) famPayBtn.addEventListener('click', () => openFamilyPaySheet(client.familyHead, false));
+    const detDelBtn = document.getElementById('det-delete-client');
+    if (detDelBtn) detDelBtn.addEventListener('click', () => confirmDeleteClient(client.id));
     document.getElementById('det-export-xlsx').addEventListener('click', () => exportSingleClientExcel(client));
     document.getElementById('det-export-csv').addEventListener('click', () => exportSingleClientCSV(client));
     document.getElementById('det-copy-wa').addEventListener('click', () => copyWhatsAppText(client, s));
@@ -1526,6 +1725,7 @@
     const isEdit = Boolean(clientId);
     const client = isEdit ? state.clients.find((c) => c.id === clientId) : null;
     document.getElementById('sheet-client-title').textContent = isEdit ? 'Edit Client' : 'Add New Client';
+    populateFamilyDatalist();
     document.getElementById('cf-id').value = isEdit ? client.id : '';
     document.getElementById('cf-name').value = isEdit ? client.name : '';
     document.getElementById('cf-amount').value = isEdit ? client.monthlyAmount : 1000;
@@ -1533,6 +1733,8 @@
     document.getElementById('cf-start-date').value = isEdit ? client.startDate : todayStr();
     document.getElementById('cf-phone').value = isEdit ? client.phone : '';
     document.getElementById('cf-account').value = isEdit ? client.accountNo : `RD-${String(state.nextSeq).padStart(3, '0')}`;
+    document.getElementById('cf-family-head').value = isEdit ? (client.familyHead || '') : '';
+    document.getElementById('cf-status').value = isEdit && isDiscontinued(client) ? 'discontinued' : 'active';
     document.getElementById('cf-notes').value = isEdit ? client.notes : '';
     document.getElementById('cf-prepaid').value = 0;
     document.getElementById('cf-prepaid-wrap').classList.toggle('hidden', isEdit);
@@ -1564,6 +1766,8 @@
     const startDate = document.getElementById('cf-start-date').value || todayStr();
     const phone = document.getElementById('cf-phone').value.trim();
     const accountNo = document.getElementById('cf-account').value.trim();
+    const familyHead = document.getElementById('cf-family-head').value.trim();
+    const status = document.getElementById('cf-status').value === 'discontinued' ? 'discontinued' : 'active';
     const notes = document.getElementById('cf-notes').value.trim();
     const prepaid = Math.max(0, Math.min(60, Number(document.getElementById('cf-prepaid').value) || 0));
 
@@ -1578,12 +1782,14 @@
         c.startDate = startDate;
         c.phone = phone;
         c.accountNo = accountNo;
+        c.familyHead = familyHead;
+        c.status = status;
         c.notes = notes;
       }
       saveState();
       closeAllSheets();
       renderAll();
-      showToast(`Updated ${name}`);
+      showToast(`Updated ${name}${status === 'discontinued' ? ' (Discontinued)' : ''}`);
     } else {
       const payments = {};
       const startYM = startDate.slice(0, 7);
@@ -1605,6 +1811,8 @@
         monthlyAmount,
         dueDay,
         startDate,
+        familyHead,
+        status,
         notes,
         payments
       };
@@ -1827,6 +2035,7 @@
 
   /* -------------------- Bulk Rename & Amounts Editor -------------------- */
   function openBulkEditSheet() {
+    populateFamilyDatalist();
     const sorted = [...state.clients].sort((a, b) => a.order - b.order);
     const listEl = document.getElementById('bulk-edit-list');
     listEl.innerHTML = `
@@ -1842,6 +2051,13 @@
           <input class="bulk-input" type="text" data-field="name" value="${esc(c.name)}" placeholder="Client name">
           <input class="bulk-input tabular" type="number" min="1" inputmode="numeric" data-field="amount" value="${c.monthlyAmount}">
           <input class="bulk-input tabular" type="number" min="1" max="31" inputmode="numeric" data-field="dueDay" value="${c.dueDay}">
+          <div class="bulk-row-family">
+            <input class="bulk-input" type="text" list="family-head-list" data-field="familyHead" value="${esc(c.familyHead || '')}" placeholder="Family Head (optional)">
+            <select class="bulk-input" data-field="status" aria-label="Account status">
+              <option value="active" ${!isDiscontinued(c) ? 'selected' : ''}>Active</option>
+              <option value="discontinued" ${isDiscontinued(c) ? 'selected' : ''}>Discontinued</option>
+            </select>
+          </div>
         </div>
       `).join('')}
     `;
@@ -1857,10 +2073,20 @@
       const name = row.querySelector('[data-field="name"]').value.trim();
       const amount = Math.max(1, Number(row.querySelector('[data-field="amount"]').value) || client.monthlyAmount);
       const dueDay = Math.max(1, Math.min(31, Number(row.querySelector('[data-field="dueDay"]').value) || client.dueDay));
-      if (name && (name !== client.name || amount !== client.monthlyAmount || dueDay !== client.dueDay)) {
+      const familyHead = row.querySelector('[data-field="familyHead"]').value.trim();
+      const status = row.querySelector('[data-field="status"]').value === 'discontinued' ? 'discontinued' : 'active';
+      if (name && (
+        name !== client.name
+        || amount !== client.monthlyAmount
+        || dueDay !== client.dueDay
+        || familyHead !== (client.familyHead || '')
+        || status !== (isDiscontinued(client) ? 'discontinued' : 'active')
+      )) {
         client.name = name;
         client.monthlyAmount = amount;
         client.dueDay = dueDay;
+        client.familyHead = familyHead;
+        client.status = status;
         changed++;
       }
     });
@@ -1869,6 +2095,232 @@
     closeAllSheets();
     renderAll();
     showToast(changed > 0 ? `Updated ${changed} client(s)` : 'No changes made');
+  }
+
+  /* -------------------- Family Head Single-Entry Receipt -------------------- */
+  let familyPayPreferYM = '';
+
+  function openFamilyPaySheet(preferredHead = '', useCollectYM = false) {
+    const groups = getFamilyGroups({ activeOnly: true });
+    const sel = document.getElementById('fp-family-select');
+    const emptyMsg = document.getElementById('fp-empty-msg');
+    const submitBtn = document.getElementById('fp-submit-btn');
+
+    familyPayPreferYM = useCollectYM ? (ui.collectYM || currentYM()) : '';
+
+    document.getElementById('fp-date').value = ui.quickCollectDate || todayStr();
+    document.getElementById('fp-discount').value = '0';
+    document.getElementById('fp-note').value = '';
+    document.querySelectorAll('#fp-mode-pills .mode-pill').forEach((p) => {
+      p.classList.toggle('active', p.dataset.mode === ui.quickCollectMode);
+    });
+
+    if (groups.length === 0) {
+      sel.innerHTML = `<option value="">No families grouped yet</option>`;
+      sel.disabled = true;
+      emptyMsg.classList.remove('hidden');
+      document.getElementById('fp-accounts-list').innerHTML = '';
+      document.getElementById('fp-preview').textContent = 'Set the same Family Head Name on 2 or more accounts first.';
+      submitBtn.disabled = true;
+      openSheet('sheet-family-pay');
+      return;
+    }
+
+    sel.disabled = false;
+    emptyMsg.classList.add('hidden');
+    sel.innerHTML = groups.map((g) => {
+      const monthlySum = g.clients.reduce((s, c) => s + (Number(c.monthlyAmount) || 0), 0);
+      return `<option value="${esc(g.key)}">${esc(g.head)} (${g.clients.length} A/Cs • ${formatINR(monthlySum)}/mo)</option>`;
+    }).join('');
+
+    const prefKey = familyKey(preferredHead);
+    if (prefKey && groups.some((g) => g.key === prefKey)) {
+      sel.value = prefKey;
+    }
+    renderFamilyPayAccounts(sel.value);
+    openSheet('sheet-family-pay');
+  }
+
+  function renderFamilyPayAccounts(fKey) {
+    const groups = getFamilyGroups({ activeOnly: true });
+    const group = groups.find((g) => g.key === fKey);
+    const listEl = document.getElementById('fp-accounts-list');
+    const submitBtn = document.getElementById('fp-submit-btn');
+
+    if (!group || group.clients.length === 0) {
+      listEl.innerHTML = `<div class="empty-state"><p>No active accounts found for this family.</p></div>`;
+      submitBtn.disabled = true;
+      updateFamilyPayPreview();
+      return;
+    }
+
+    const rows = group.clients.map((c) => {
+      const s = computeClientStats(c, familyPayPreferYM || undefined);
+      if (s.isCompleted) {
+        return `
+          <div class="fp-acc-row is-unchecked">
+            <div class="fp-acc-top">
+              <input type="checkbox" disabled>
+              <div class="fp-acc-info">
+                <div class="fp-acc-name">${esc(c.name)} <span class="status-pill paid">Completed 60/60</span></div>
+                <div class="fp-acc-meta tabular">${c.accountNo ? `${esc(c.accountNo)} • ` : ''}Started ${formatDateShort(c.startDate)}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // Pick default installment month: prefer collectYM month if unpaid, else next unpaid month
+      let defaultMonth = s.nextUnpaidMonth || 1;
+      if (familyPayPreferYM && s.refMonthNum && !s.refPayment) {
+        defaultMonth = s.refMonthNum;
+      }
+      const checkedByDefault = familyPayPreferYM ? Boolean(s.refMonthNum && !s.refPayment) : true;
+      const meta = getInstallmentMeta(c, defaultMonth);
+      const opts = [];
+      for (let m = 1; m <= TENURE_MONTHS; m++) {
+        const mi = getInstallmentMeta(c, m);
+        if (mi.payment && m !== defaultMonth) continue;
+        opts.push(`<option value="${m}" ${m === defaultMonth ? 'selected' : ''}>M${m} — ${formatYMShort(mi.ym)}${mi.payment ? ' (paid)' : ''}</option>`);
+      }
+
+      return `
+        <div class="fp-acc-row ${checkedByDefault ? '' : 'is-unchecked'}" data-fp-client="${esc(c.id)}">
+          <div class="fp-acc-top">
+            <input type="checkbox" class="fp-check" ${checkedByDefault ? 'checked' : ''}>
+            <div class="fp-acc-info">
+              <div class="fp-acc-name">${esc(c.name)}</div>
+              <div class="fp-acc-meta tabular">
+                ${c.accountNo ? `${esc(c.accountNo)} • ` : ''}Start: ${formatDateShort(c.startDate)} • Due: ${ordinal(c.dueDay)}
+              </div>
+            </div>
+          </div>
+          <div class="fp-acc-controls">
+            <div>
+              <label>Installment Month</label>
+              <select class="form-input fp-month">${opts.join('')}</select>
+            </div>
+            <div>
+              <label>Amount (₹)</label>
+              <input type="number" class="form-input tabular fp-amount" min="0" step="1" inputmode="numeric" value="${Number(c.monthlyAmount) || 0}">
+            </div>
+          </div>
+        </div>
+      `;
+    });
+
+    listEl.innerHTML = rows.join('');
+    listEl.querySelectorAll('.fp-check').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        chk.closest('.fp-acc-row').classList.toggle('is-unchecked', !chk.checked);
+        updateFamilyPayPreview();
+      });
+    });
+    listEl.querySelectorAll('.fp-amount, .fp-month').forEach((el) => {
+      el.addEventListener('input', updateFamilyPayPreview);
+      el.addEventListener('change', updateFamilyPayPreview);
+    });
+    updateFamilyPayPreview();
+  }
+
+  function updateFamilyPayPreview() {
+    let selectedCount = 0;
+    let grossSum = 0;
+    document.querySelectorAll('#fp-accounts-list .fp-acc-row[data-fp-client]').forEach((row) => {
+      const chk = row.querySelector('.fp-check');
+      if (chk && chk.checked) {
+        selectedCount++;
+        grossSum += Math.max(0, Number(row.querySelector('.fp-amount').value) || 0);
+      }
+    });
+    const disc = Math.max(0, Math.min(grossSum, Math.round(Number(document.getElementById('fp-discount').value) || 0)));
+    const net = Math.max(0, grossSum - disc);
+    const submitBtn = document.getElementById('fp-submit-btn');
+    submitBtn.disabled = selectedCount === 0;
+    submitBtn.textContent = selectedCount > 0 ? `Save Family Receipt (${formatINR(net)})` : 'Select Accounts';
+    document.getElementById('fp-preview').textContent = selectedCount > 0
+      ? `${selectedCount} account(s) selected • Gross ${formatINR(grossSum)}${disc > 0 ? ` − Discount ${formatINR(disc)}` : ''} = Receipt ${formatINR(net)}`
+      : 'Check at least one account to credit.';
+  }
+
+  function saveFamilyPay(e) {
+    e.preventDefault();
+    const fKey = document.getElementById('fp-family-select').value;
+    const group = getFamilyGroups({ activeOnly: true }).find((g) => g.key === fKey);
+    if (!group) return;
+
+    const date = document.getElementById('fp-date').value || todayStr();
+    const modeBtn = document.querySelector('#fp-mode-pills .mode-pill.active');
+    const mode = modeBtn ? modeBtn.dataset.mode : 'Cash';
+    const note = document.getElementById('fp-note').value.trim();
+
+    const picks = [];
+    let grossSum = 0;
+    document.querySelectorAll('#fp-accounts-list .fp-acc-row[data-fp-client]').forEach((row) => {
+      const chk = row.querySelector('.fp-check');
+      if (!chk || !chk.checked) return;
+      const client = state.clients.find((c) => c.id === row.dataset.fpClient);
+      if (!client) return;
+      const monthNum = Math.max(1, Math.min(TENURE_MONTHS, Number(row.querySelector('.fp-month').value) || 1));
+      const grossAmt = Math.max(0, Math.round(Number(row.querySelector('.fp-amount').value) || 0));
+      picks.push({ client, monthNum, grossAmt });
+      grossSum += grossAmt;
+    });
+
+    if (picks.length === 0) return;
+
+    const totalDisc = Math.max(0, Math.min(grossSum, Math.round(Number(document.getElementById('fp-discount').value) || 0)));
+    const receiptId = `FAM-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+    // Save snapshot for atomic single-tap Undo
+    const undoSnap = picks.map((pk) => ({
+      clientId: pk.client.id,
+      monthNum: pk.monthNum,
+      prev: pk.client.payments[String(pk.monthNum)] ? { ...pk.client.payments[String(pk.monthNum)] } : null
+    }));
+
+    // Allocate optional discount proportionally so sum(disc) === totalDisc
+    let discLeft = totalDisc;
+    let totalNet = 0;
+    picks.forEach((pk, idx) => {
+      let dShare = 0;
+      if (totalDisc > 0 && grossSum > 0) {
+        if (idx === picks.length - 1) {
+          dShare = Math.min(pk.grossAmt, discLeft);
+        } else {
+          dShare = Math.min(pk.grossAmt, Math.round((totalDisc * pk.grossAmt) / grossSum));
+          discLeft -= dShare;
+        }
+      }
+      const netAmt = Math.max(0, pk.grossAmt - dShare);
+      totalNet += netAmt;
+      pk.client.payments[String(pk.monthNum)] = {
+        date,
+        amount: netAmt,
+        discount: dShare,
+        mode,
+        note,
+        receiptId,
+        familyHead: group.head
+      };
+    });
+
+    ui.quickCollectDate = date;
+    saveState();
+    vibrate(22);
+    closeAllSheets();
+    renderAll();
+
+    showToast(`Family receipt saved: ${group.head} (${picks.length} A/Cs • ${formatINR(totalNet)})`, () => {
+      for (const u of undoSnap) {
+        const c = state.clients.find((x) => x.id === u.clientId);
+        if (!c) continue;
+        if (u.prev) c.payments[String(u.monthNum)] = u.prev;
+        else delete c.payments[String(u.monthNum)];
+      }
+      saveState();
+      renderAll();
+    });
   }
 
   /* -------------------- Confirm Dialog -------------------- */
@@ -1883,16 +2335,60 @@
   function confirmDeleteClient(clientId) {
     const client = state.clients.find((c) => c.id === clientId);
     if (!client) return;
+    const stats = computeClientStats(client);
+    const label = getClientStatusLabel(client, stats);
+    const prevList = state.clients.slice();
     openConfirm(
-      'Delete Client?',
-      `Remove "${client.name}" and all ${Object.keys(client.payments).length} recorded payment(s)? This cannot be undone.`,
+      `Delete ${label} Account?`,
+      `Remove "${client.name}" and all ${Object.keys(client.payments).length} recorded payment(s)? You can tap UNDO right after if deleted by mistake.`,
       'Delete',
       () => {
         state.clients = state.clients.filter((c) => c.id !== clientId);
         if (ui.selectedClientId === clientId) ui.selectedClientId = null;
         saveState();
         renderAll();
-        showToast(`Deleted ${client.name}`);
+        showToast(`Deleted ${client.name}`, () => {
+          state.clients = prevList;
+          saveState();
+          renderAll();
+        });
+      }
+    );
+  }
+
+  function confirmDeleteByType(type) {
+    const targets = state.clients.filter((c) => {
+      const s = computeClientStats(c);
+      if (type === 'completed') return !isDiscontinued(c) && s.isCompleted;
+      if (type === 'discontinued') return isDiscontinued(c);
+      return false;
+    });
+    if (targets.length === 0) {
+      showToast(`No ${type} accounts found`);
+      return;
+    }
+    const payCount = targets.reduce((sum, c) => sum + Object.keys(c.payments || {}).length, 0);
+    const idsToRemove = new Set(targets.map((c) => c.id));
+    const prevList = state.clients.slice();
+    const niceType = type === 'completed' ? 'Completed' : 'Discontinued';
+
+    openConfirm(
+      `Delete ${targets.length} ${niceType} Account(s)?`,
+      `Remove ${targets.length} ${type} account(s) and ${payCount} payment record(s)? Consider exporting Website Data first for your archive.`,
+      `Delete ${targets.length}`,
+      () => {
+        state.clients = state.clients.filter((c) => !idsToRemove.has(c.id));
+        if (ui.selectedClientId && idsToRemove.has(ui.selectedClientId)) {
+          ui.selectedClientId = null;
+        }
+        if (ui.clientFilter === type) ui.clientFilter = 'all';
+        saveState();
+        renderAll();
+        showToast(`Deleted ${targets.length} ${type} account(s)`, () => {
+          state.clients = prevList;
+          saveState();
+          renderAll();
+        });
       }
     );
   }
@@ -2347,7 +2843,12 @@
       pushRow(r1, 28);
       merges.push(`A${rStart}:G${rStart}`);
 
-      const subText = `${client.accountNo ? client.accountNo + ' • ' : ''}60-Month RD Passbook`;
+      const subParts = [];
+      if (client.familyHead) subParts.push(`Family: ${client.familyHead}`);
+      if (client.accountNo) subParts.push(client.accountNo);
+      subParts.push('60-Month RD Passbook');
+      if (isDiscontinued(client)) subParts.push('[DISCONTINUED]');
+      const subText = subParts.join(' • ');
       const r2 = bannerSubFill();
       r2[0] = { v: `  ${subText}`, s: 9 };
       pushRow(r2, 20);
@@ -2548,6 +3049,7 @@
           date: p.date,
           order: c.order,
           name: c.name,
+          familyHead: p.familyHead || c.familyHead || '',
           accountNo: c.accountNo,
           monthNum: m,
           rdMonth: formatYMFull(info.ym),
@@ -2555,7 +3057,7 @@
           amount: amt,
           discount: disc,
           credited: amt + disc,
-          note: p.note || ''
+          note: p.note || (p.receiptId ? `Family receipt` : '')
         });
 
         totNet += amt;
@@ -2639,7 +3141,7 @@
       sumCAllDisc += s.totalDiscount;
       sumCAllPend += s.totalPending;
       return [
-        c.order, c.name, c.accountNo, c.phone, cur(c.monthlyAmount), c.dueDay,
+        c.order, c.name, c.familyHead || '', getClientStatusLabel(c, s), c.accountNo, c.phone, cur(c.monthlyAmount), c.dueDay,
         cur(cy.gpay), cur(cy.cash), cur(cy.bankOther), cur(cy.discount), cur(cy.net), cy.monthsPaid,
         `${s.paidCount}/60`, cur(s.totalCollected), cur(s.totalDiscount), cur(s.totalPending),
         s.lastCollectionDate ? formatDateShort(s.lastCollectionDate) : '—'
@@ -2649,13 +3151,13 @@
       [{ v: `Client-Wise RD Statement — ${periodLabel}`, s: 1 }],
       [],
       hdr([
-        'No', 'Client Name', 'Account No', 'Phone', 'Monthly RD', 'Due Day',
+        'No', 'Client Name', 'Family Head', 'Status', 'Account No', 'Phone', 'Monthly RD', 'Due Day',
         'Year GPay', 'Year Cash', 'Year Bank/Other', 'Year Discount', 'Year Net Paid', 'Year Inst.',
         'Total Paid Mo', 'All-Time Collected', 'All-Time Discount', '60-Mo Pending', 'Last Collection Date'
       ]),
       ...s2Data,
       [
-        totText(''), totText('TOTAL'), totText(''), totText(''), totText(''), totText(''),
+        totText(''), totText('TOTAL'), totText(''), totText(''), totText(''), totText(''), totText(''), totText(''),
         totCur(totGpay), totCur(totCash), totCur(totBank + totOther), totCur(totDisc), totCur(totNet), { v: entries.length, s: 4 },
         totText(''), totCur(sumCAllColl), totCur(sumCAllDisc), totCur(sumCAllPend), totText('')
       ]
@@ -2679,13 +3181,13 @@
     const s4Rows = [
       [{ v: `All Payment Transactions — ${periodLabel}`, s: 1 }],
       [],
-      hdr(['Collection Date', 'Client #', 'Client Name', 'Account No', 'Month #', 'RD Month', 'Mode', 'Net Paid (INR)', 'Discount (INR)', 'RD Credited (INR)', 'Note']),
+      hdr(['Collection Date', 'Client #', 'Client Name', 'Family Head', 'Account No', 'Month #', 'RD Month', 'Mode', 'Net Paid (INR)', 'Discount (INR)', 'RD Credited (INR)', 'Note']),
       ...entries.map((e) => [
-        e.date, e.order, e.name, e.accountNo, `M${e.monthNum}`, e.rdMonth,
+        e.date, e.order, e.name, e.familyHead || '', e.accountNo, `M${e.monthNum}`, e.rdMonth,
         e.mode, cur(e.amount), cur(e.discount), cur(e.credited), e.note
       ]),
       [
-        totText('TOTAL'), totText(''), totText(`${entries.length} entries`), totText(''), totText(''), totText(''),
+        totText('TOTAL'), totText(''), totText(`${entries.length} entries`), totText(''), totText(''), totText(''), totText(''),
         totText(''), totCur(totNet), totCur(totDisc), totCur(totNet + totDisc), totText('')
       ]
     ];
@@ -2750,9 +3252,9 @@
 
     const bytes = buildXlsxBytes([
       { name: 'Yearly Summary', rows: s1Rows, widths: [24, 15, 15, 14, 14, 15, 18, 10] },
-      { name: 'Client Statements', rows: s2Rows, widths: [6, 22, 12, 14, 12, 8, 13, 13, 15, 13, 14, 10, 12, 16, 15, 15, 18] },
+      { name: 'Client Statements', rows: s2Rows, widths: [6, 22, 18, 13, 12, 14, 12, 8, 13, 13, 15, 13, 14, 10, 12, 16, 15, 15, 18] },
       { name: 'Date-Wise Register', rows: s3Rows, widths: [18, 14, 14, 14, 14, 15, 16, 10] },
-      { name: 'All Entries', rows: s4Rows, widths: [15, 9, 22, 12, 10, 16, 10, 15, 14, 16, 28] },
+      { name: 'All Entries', rows: s4Rows, widths: [15, 9, 22, 18, 12, 10, 16, 10, 15, 14, 16, 28] },
       { name: '60-Mo Collection Dates', rows: s5Rows, widths: s5Widths },
       passbookGridSheet
     ]);
@@ -2764,7 +3266,7 @@
 
   function exportClientsCSV() {
     const headers = [
-      'No', 'Client Name', 'Account No', 'Phone', 'Monthly RD (INR)',
+      'No', 'Client Name', 'Family Head', 'Status', 'Account No', 'Phone', 'Monthly RD (INR)',
       'Due Day', 'Start Date', 'Maturity Date', 'Paid Months (of 60)',
       'Remaining Months', 'Total 60-Mo Value', 'Net Collected', 'Discount Given', 'Total Pending',
       'Due Now', 'Last Collection Date', 'Notes'
@@ -2774,7 +3276,7 @@
     for (const c of sorted) {
       const s = computeClientStats(c);
       rows.push([
-        c.order, c.name, c.accountNo, c.phone, c.monthlyAmount,
+        c.order, c.name, c.familyHead || '', getClientStatusLabel(c, s), c.accountNo, c.phone, c.monthlyAmount,
         c.dueDay, c.startDate, s.maturityDate, s.paidCount,
         s.remainingMonths, s.totalTarget, s.totalCollected, s.totalDiscount, s.totalPending,
         s.dueNowAmount, s.lastCollectionDate, c.notes
@@ -2786,21 +3288,23 @@
 
   function exportFullLedgerCSV() {
     const headers = [
-      'No', 'Client Name', 'Account No', 'Installment #', 'Month',
-      'Due Date', 'Status', 'Collection Date', 'Net Paid (INR)', 'Discount (INR)', 'Mode', 'Note'
+      'No', 'Client Name', 'Family Head', 'Account Status', 'Account No', 'Installment #', 'Month',
+      'Due Date', 'Status', 'Collection Date', 'Net Paid (INR)', 'Discount (INR)', 'Mode', 'Receipt Ref', 'Note'
     ];
     const rows = [headers.map(csvCell).join(',')];
     const sorted = [...state.clients].sort((a, b) => a.order - b.order);
     for (const c of sorted) {
+      const cs = computeClientStats(c);
       for (let m = 1; m <= TENURE_MONTHS; m++) {
         const info = getInstallmentMeta(c, m);
         rows.push([
-          c.order, c.name, c.accountNo, m, formatYMFull(info.ym),
+          c.order, c.name, c.familyHead || '', getClientStatusLabel(c, cs), c.accountNo, m, formatYMFull(info.ym),
           info.dueDate, info.status,
           info.payment ? info.payment.date : '',
           info.payment ? info.payment.amount : '',
           info.payment ? (Number(info.payment.discount) || 0) : '',
           info.payment ? normalizeMode(info.payment.mode) : '',
+          info.payment ? (info.payment.receiptId || '') : '',
           info.payment ? info.payment.note : ''
         ].map(csvCell).join(','));
       }
@@ -3049,6 +3553,18 @@
         renderHistoryTab();
         return;
       }
+      const delBtn = e.target.closest('[data-delete-client]');
+      if (delBtn) {
+        e.stopPropagation();
+        confirmDeleteClient(delBtn.dataset.deleteClient);
+        return;
+      }
+      const famBtn = e.target.closest('[data-open-family-pay]');
+      if (famBtn) {
+        e.stopPropagation();
+        openFamilyPaySheet(famBtn.dataset.openFamilyPay, famBtn.dataset.useCollectYm === '1');
+        return;
+      }
       const quickBtn = e.target.closest('[data-quick-collect]');
       if (quickBtn) {
         e.stopPropagation();
@@ -3139,6 +3655,28 @@
 
     // Bulk edit save
     document.getElementById('btn-save-bulk-edit').addEventListener('click', saveBulkEdit);
+
+    // Family Receipt controls
+    document.getElementById('btn-open-family-receipt').addEventListener('click', () => openFamilyPaySheet('', true));
+    document.getElementById('fp-family-select').addEventListener('change', (e) => renderFamilyPayAccounts(e.target.value));
+    document.getElementById('fp-discount').addEventListener('input', updateFamilyPayPreview);
+    document.getElementById('fp-toggle-all').addEventListener('click', () => {
+      const checks = Array.from(document.querySelectorAll('#fp-accounts-list .fp-check:not(:disabled)'));
+      if (checks.length === 0) return;
+      const shouldCheck = checks.some((c) => !c.checked);
+      checks.forEach((c) => {
+        c.checked = shouldCheck;
+        c.closest('.fp-acc-row').classList.toggle('is-unchecked', !shouldCheck);
+      });
+      updateFamilyPayPreview();
+    });
+    document.querySelectorAll('#fp-mode-pills .mode-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        document.querySelectorAll('#fp-mode-pills .mode-pill').forEach((p) => p.classList.remove('active'));
+        pill.classList.add('active');
+      });
+    });
+    document.getElementById('form-family-pay').addEventListener('submit', saveFamilyPay);
 
     // Confirm OK
     document.getElementById('btn-confirm-ok').addEventListener('click', () => {

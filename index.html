@@ -73,11 +73,14 @@
             <button class="chip active" data-filter="all">All <span class="chip-count" id="cnt-all">0</span></button>
             <button class="chip" data-filter="due">Due Now <span class="chip-count" id="cnt-due">0</span></button>
             <button class="chip" data-filter="pending">Pending <span class="chip-count" id="cnt-pending">0</span></button>
+            <button class="chip" data-filter="families">Families <span class="chip-count" id="cnt-families">0</span></button>
             <button class="chip" data-filter="paidMonth">Paid This Mo <span class="chip-count" id="cnt-paid">0</span></button>
             <button class="chip" data-filter="completed">Completed <span class="chip-count" id="cnt-done">0</span></button>
+            <button class="chip" data-filter="discontinued">Discontinued <span class="chip-count" id="cnt-discontinued">0</span></button>
           </div>
         </div>
 
+        <div id="clients-bulk-action"></div>
         <div id="clients-list" class="card-list"></div>
       </section>
 
@@ -115,8 +118,12 @@
             <button class="chip" data-cfilter="cash">Cash Only</button>
             <button class="chip" data-cfilter="all">All</button>
           </div>
+          <button type="button" id="btn-open-family-receipt" class="btn btn-soft btn-sm btn-block" style="margin-top:8px">
+            + Family Receipt (Single Entry for Multiple Accounts)
+          </button>
         </div>
 
+        <div id="collect-families"></div>
         <div id="collect-list" class="card-list"></div>
       </section>
 
@@ -241,6 +248,21 @@
           <input id="cf-account" class="form-input" type="text" placeholder="RD-001">
         </div>
       </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="cf-family-head">Family Head Name (Optional)</label>
+          <input id="cf-family-head" class="form-input" type="text" list="family-head-list" placeholder="e.g., Murugan" autocomplete="off">
+          <datalist id="family-head-list"></datalist>
+        </div>
+        <div class="form-group" id="cf-status-wrap">
+          <label for="cf-status">Account Status</label>
+          <select id="cf-status" class="form-input">
+            <option value="active">Active</option>
+            <option value="discontinued">Discontinued</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-hint">Link accounts with different names &amp; start dates under the same Family Head to record one single receipt for all of them.</div>
       <div class="form-group">
         <label for="cf-notes">Notes (Optional)</label>
         <input id="cf-notes" class="form-input" type="text" placeholder="Address, landmark, nominee...">
@@ -372,6 +394,62 @@
       <div class="sheet-actions">
         <button type="button" class="btn btn-ghost" data-close-sheet>Cancel</button>
         <button type="submit" class="btn btn-primary" id="bp-submit-btn">Save Payment</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Bottom Sheet: Family Head Single-Entry Receipt -->
+  <div id="sheet-family-pay" class="sheet sheet-tall hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-family-title">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <div>
+        <h2 id="sheet-family-title">Family Receipt</h2>
+        <p id="fp-sub" class="sheet-sub">One receipt credits all selected accounts under the family head</p>
+      </div>
+      <button class="icon-btn" data-close-sheet aria-label="Close">✕</button>
+    </div>
+    <form id="form-family-pay" class="sheet-body sheet-body-scroll">
+      <div class="form-group">
+        <label for="fp-family-select">Family Head *</label>
+        <select id="fp-family-select" class="form-input" required></select>
+      </div>
+      <div id="fp-empty-msg" class="form-hint hidden">
+        No families grouped yet. Edit any client and set the same <strong>Family Head Name</strong> on multiple accounts (even with different member names and start dates).
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="fp-date">Collection Date *</label>
+          <input id="fp-date" class="form-input" type="date" required>
+        </div>
+        <div class="form-group">
+          <label for="fp-discount">Total Discount (₹, Opt.)</label>
+          <input id="fp-discount" class="form-input" type="number" min="0" step="1" value="0" inputmode="numeric">
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Payment Mode</label>
+        <div class="mode-pills" id="fp-mode-pills">
+          <button type="button" class="mode-pill active" data-mode="Cash">Cash</button>
+          <button type="button" class="mode-pill" data-mode="GPay">GPay</button>
+          <button type="button" class="mode-pill" data-mode="Bank">Bank</button>
+          <button type="button" class="mode-pill" data-mode="Other">Other</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="fp-note">Receipt Note / Ref (Optional)</label>
+        <input id="fp-note" class="form-input" type="text" placeholder="e.g., Single GPay transfer ref...">
+      </div>
+      <div class="form-group">
+        <div class="fp-list-head">
+          <label style="margin:0">Accounts Credited</label>
+          <button type="button" class="fp-toggle-all" id="fp-toggle-all">Toggle All</button>
+        </div>
+        <div id="fp-accounts-list" class="fp-accounts-list"></div>
+      </div>
+      <div id="fp-preview" class="form-preview"></div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" data-close-sheet>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="fp-submit-btn">Save Family Receipt</button>
       </div>
     </form>
   </div>
