@@ -1,5 +1,5 @@
 /* ============================================================
-   RD Collect 60 — Android Material 3 Mobile-First Design System
+   RD Collect 120 — Android Material 3 Mobile-First Design System
    ============================================================ */
 
 :root {
@@ -1433,7 +1433,7 @@ html, body {
   white-space: nowrap;
 }
 
-/* ---------- Detail / 60-Month Passbook ---------- */
+/* ---------- Detail / 120-Month Passbook ---------- */
 .detail-header-card {
   background: var(--surface);
   border: 1px solid var(--border);

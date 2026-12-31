@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rd-collect-v6';
+const CACHE_NAME = 'rd-collect-v7';
 const ASSETS = [
   './',
   './index.html',
