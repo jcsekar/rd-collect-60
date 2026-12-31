@@ -1,6 +1,6 @@
-# RD Collect 60 — Android Mobile App (PWA)
+# RD Collect 120 — Android Mobile App (PWA)
 
-An offline-first **Android mobile app** built to track **60-month Recurring Deposit (RD)** collections for **50+ clients**.
+An offline-first **Android mobile app** built to track **120-month Recurring Deposit (RD)** collections for **50+ clients**.
 
 ## Features
 - **50 Ready-to-Use Client Slots** (`Client 01` to `Client 50`), pre-configured with varied monthly RD amounts and due days across the month.
@@ -8,8 +8,8 @@ An offline-first **Android mobile app** built to track **60-month Recurring Depo
   - Tap the **pencil icon** in the top bar for **Quick Edit All Clients** (rename all 50 names, monthly RD amounts, and due days on one scrollable screen and save all at once).
   - Or tap any client → **Edit Name / RD** to change name, monthly amount, due day, phone number, account number, start date, or notes.
 - **Different Monthly RD Amount per Client**: Set any ₹ amount per client (and override any individual payment if needed).
-- **60-Month Interactive Passbook** per client:
-  - Toggle between **Grid View (M1–M60)** and **List View**.
+- **120-Month Interactive Passbook** per client:
+  - Toggle between **Grid View (M1–M120)** and **List View**.
   - Color-coded status: **Paid**, **Due**, **Overdue**, **Upcoming**.
   - Progress bar, maturity date, and **Bulk Pay Months** helper.
 - **Collection Date Tracking**:
@@ -17,7 +17,7 @@ An offline-first **Android mobile app** built to track **60-month Recurring Depo
   - Exact **Collection Date** recorded on every payment, with payment mode (`Cash`, `UPI`, `Bank`, `Other`) and optional note/reference.
   - Dedicated **Collect** tab for fast monthly checklist collection and **History** tab for date-wise / month-wise registers.
 - **Total Amount Pending**:
-  - Prominently displayed on every client card (`Total Pending (60 Mo) = Monthly RD × 60 − Total Collected`).
+  - Prominently displayed on every client card (`Total Pending (120 Mo) = Monthly RD × 120 − Total Collected`).
   - Also shows **Due Now / Overdue** amount separately and portfolio totals in the header.
 - **Add New Clients Anytime**:
   - Floating **+ Add Client** button with optional **"Already Paid Months"** field so existing clients can be added mid-tenure with accurate pending balances.
@@ -29,11 +29,11 @@ An offline-first **Android mobile app** built to track **60-month Recurring Depo
   - Record **one single receipt** under the Family Head name (from **Collect → Family Receipt**, Family cards, Client cards, or Client Detail) to credit every selected account at once, with proportional discount allocation, grouped single-line display in **History**, and single-tap **Undo**.
 - **Delete Completed & Discontinued Accounts**:
   - Mark accounts as **Active** or **Discontinued** (in **Edit Client** or **Quick Edit All Clients**). Discontinued accounts stop appearing in active monthly due checklists while preserving payment history.
-  - One-tap **Delete** on Completed (`60/60`) and Discontinued cards/detail pages, plus bulk **Delete All Completed** / **Delete All Discontinued** actions with **Undo**.
-- **Yearly Excel Statement Backup (`.xlsx`)**: Multi-sheet Excel workbook for any **Calendar Year (Jan–Dec)**, **Financial Year (Apr–Mar)**, or **All Years Combined** with 6 formatted sheets: `Yearly Summary`, `Client Statements`, `Date-Wise Register`, `All Entries`, `60-Mo Collection Dates` (all clients × M1–M60 collection dates), and `Passbook Grid` (4×15 color-coded M1–M60 passbook cards for every client).
-- **Individual Client Passbook Excel (`.xlsx`)**: Download a 2-sheet `.xlsx` per client (`Passbook Grid` in a 4×15 color-coded card layout matching the app screen + `Installment Details`).
-- **Export & Import Website Data (JSON)**: Save all clients, 60-month payment records, theme, and app preferences into a single `.json` file (`RD-Collect-Website-Data-YYYY-MM-DD.json`) to transfer across phones/browsers or restore anytime (supports both v1 and v2 backup files).
-- **One-tap CSV Exports** (Monthly GPay/Cash, Client Summary, Full 60-Month Ledger, Individual Passbook), and **WhatsApp Reminder / Receipt** text sharing.
+  - One-tap **Delete** on Completed (`120/120`) and Discontinued cards/detail pages, plus bulk **Delete All Completed** / **Delete All Discontinued** actions with **Undo**.
+- **Yearly Excel Statement Backup (`.xlsx`)**: Multi-sheet Excel workbook for any **Calendar Year (Jan–Dec)**, **Financial Year (Apr–Mar)**, or **All Years Combined** with 6 formatted sheets: `Yearly Summary`, `Client Statements`, `Date-Wise Register`, `All Entries`, `120-Mo Collection Dates` (all clients × M1–M120 collection dates), and `Passbook Grid` (4×30 color-coded M1–M120 passbook cards for every client).
+- **Individual Client Passbook Excel (`.xlsx`)**: Download a 2-sheet `.xlsx` per client (`Passbook Grid` in a 4×30 color-coded card layout matching the app screen + `Installment Details`).
+- **Export & Import Website Data (JSON)**: Save all clients, 120-month payment records, theme, and app preferences into a single `.json` file (`RD-Collect-Website-Data-YYYY-MM-DD.json`) to transfer across phones/browsers or restore anytime (supports both v1 and v2 backup files).
+- **One-tap CSV Exports** (Monthly GPay/Cash, Client Summary, Full 120-Month Ledger, Individual Passbook), and **WhatsApp Reminder / Receipt** text sharing.
 
 ## Use on Android Mobile — NO Server Needed (Recommended)
 1. Copy the single self-contained file **[`RD-Collect-60-Standalone.html`](./RD-Collect-60-Standalone.html)** (~194 KB) to your Android phone via **WhatsApp, USB cable, Bluetooth, or Google Drive**.

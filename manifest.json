@@ -1,7 +1,7 @@
 {
-  "name": "RD Collect 60 — RD Collection Manager",
+  "name": "RD Collect 120 — RD Collection Manager",
   "short_name": "RD Collect",
-  "description": "Offline-first Android mobile app for tracking 60-month Recurring Deposit (RD) collections, client dues, collection dates, and pending balances.",
+  "description": "Offline-first Android mobile app for tracking 120-month Recurring Deposit (RD) collections, client dues, collection dates, and pending balances.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

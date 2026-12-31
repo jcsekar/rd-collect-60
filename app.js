@@ -1,13 +1,13 @@
 /* ============================================================
-   RD Collect 60 — Offline-First Android RD Collection Manager
-   60-month Recurring Deposit tracker for 50+ clients
+   RD Collect 120 — Offline-First Android RD Collection Manager
+   120-month Recurring Deposit tracker for 50+ clients
    ============================================================ */
 
 (() => {
   'use strict';
 
-  const STORAGE_KEY = 'rd_collect_60_v1';
-  const TENURE_MONTHS = 60;
+  const STORAGE_KEY = 'rd_collect_60_v1'; // Kept to preserve existing saved data
+  const TENURE_MONTHS = 120;
   const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTH_FULL = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -188,7 +188,7 @@
         dueDay,
         startDate: `${startYM}-${pad2(Math.min(dueDay, daysInMonth(parseYM(startYM).y, parseYM(startYM).m)))}`,
         notes: '',
-        payments: {} // keyed by "1".."60": { date, amount, mode, note }
+        payments: {} // keyed by "1".."120": { date, amount, mode, note }
       });
     }
     return list;
@@ -355,7 +355,7 @@
     const maturityYM = addMonths(startYM, TENURE_MONTHS - 1);
     const maturityDate = dueDateForMonth(maturityYM, client.dueDay);
 
-    // Month index for refYM (1..60 if active in that month)
+    // Month index for refYM (1..120 if active in that month)
     const refOffset = diffMonths(startYM, refYM) + 1;
     const refMonthNum = (refOffset >= 1 && refOffset <= TENURE_MONTHS) ? refOffset : null;
     const refPayment = refMonthNum ? (client.payments[String(refMonthNum)] || null) : null;
@@ -548,7 +548,7 @@
       renameBtn.classList.add('hidden');
       fab.classList.add('hidden');
       title.textContent = c ? c.name : 'Client Passbook';
-      sub.textContent = c ? `${c.accountNo ? c.accountNo + ' • ' : ''}60-Month RD Passbook` : '';
+      sub.textContent = c ? `${c.accountNo ? c.accountNo + ' • ' : ''}120-Month RD Passbook` : '';
       return;
     }
 
@@ -557,8 +557,8 @@
     fab.classList.toggle('hidden', ui.activeTab !== 'clients');
 
     if (ui.activeTab === 'clients') {
-      title.textContent = 'RD Collect 60';
-      sub.textContent = `${state.clients.length} clients • 60-month tenure`;
+      title.textContent = 'RD Collect 120';
+      sub.textContent = `${state.clients.length} clients • 120-month tenure`;
     } else if (ui.activeTab === 'collect') {
       title.textContent = 'Monthly Collection';
       sub.textContent = `${formatYMFull(ui.collectYM)} checklist`;
@@ -605,7 +605,7 @@
     document.getElementById('hero-summary').innerHTML = `
       <div class="hero-top">
         <div>
-          <div class="hero-label">Total Pending (60-Mo)</div>
+          <div class="hero-label">Total Pending (120-Mo)</div>
           <div class="hero-amount tabular">${formatINR(p.totalPending)}</div>
         </div>
         <div class="hero-badge tabular">${p.clientCount} Clients</div>
@@ -655,7 +655,7 @@
     if (ui.clientFilter === 'completed' && completedClients.length > 0) {
       bulkActionEl.innerHTML = `
         <div class="bulk-delete-bar">
-          <span>${completedClients.length} completed account(s) (60/60 paid)</span>
+          <span>${completedClients.length} completed account(s) (120/120 paid)</span>
           <button type="button" class="btn btn-danger-soft btn-xs" id="btn-delete-all-completed">Delete All</button>
         </div>
       `;
@@ -730,7 +730,7 @@
       if (discAcc) {
         statusBadge = `<span class="status-pill discontinued">Discontinued</span>`;
       } else if (stats.isCompleted) {
-        statusBadge = `<span class="status-pill paid">✓ 60/60 Done</span>`;
+        statusBadge = `<span class="status-pill paid">✓ ${TENURE_MONTHS}/${TENURE_MONTHS} Done</span>`;
       } else if (stats.overdueCount > 0) {
         statusBadge = `<span class="status-pill overdue">${stats.overdueCount} Overdue</span>`;
       } else if (stats.paidThisMonth) {
@@ -790,7 +790,7 @@
 
           <div class="cc-bottom">
             <div class="cc-pending-block">
-              <div class="cc-pending-label">${discAcc ? 'Balance at Stop' : 'Total Pending (60 Mo)'}</div>
+              <div class="cc-pending-label">${discAcc ? 'Balance at Stop' : `Total Pending (${TENURE_MONTHS} Mo)`}</div>
               <div class="cc-pending-val tabular ${stats.totalPending === 0 ? 'zero' : ''}">${formatINR(stats.totalPending)}</div>
             </div>
             <div class="cc-actions">
@@ -935,9 +935,9 @@
         ? `<span class="status-pill paid">✓ ${formatDateShort(sDate(stats.refPayment))}</span>
            <span class="status-pill mode-${esc(mode)}">${esc(mode)}</span>
            ${discVal > 0 ? `<span class="status-pill disc-pill">-${formatINR(discVal)} disc</span>` : ''}
-           <span>M${mNum}/60</span>`
+           <span>M${mNum}/${TENURE_MONTHS}</span>`
         : `<span>Due: ${formatDateShort(dueDate)}</span>
-           <span>• M${mNum}/60</span>
+           <span>• M${mNum}/${TENURE_MONTHS}</span>
            ${dueDate < today ? '<span class="status-pill overdue">Overdue</span>' : dueDate === today ? '<span class="status-pill due">Today</span>' : ''}`;
 
       const rightBtn = isPaid
@@ -1255,7 +1255,7 @@
               <div class="history-name">${pad2(item.client.order)}. ${esc(item.client.name)}</div>
               <div class="history-meta tabular">
                 <span>${formatDateShort(item.date)}</span>
-                <span>• M${item.monthNum}/60</span>
+                <span>• M${item.monthNum}/${TENURE_MONTHS}</span>
                 <span class="status-pill mode-${esc(item.mode)}">${esc(item.mode)}</span>
                 ${item.discount > 0 ? `<span class="status-pill disc-pill">-${formatINR(item.discount)} disc</span>` : ''}
                 ${item.payment.note ? `<span>• ${esc(item.payment.note)}</span>` : ''}
@@ -1331,7 +1331,7 @@
       <div class="hero-card">
         <div class="hero-top">
           <div>
-            <div class="hero-label">60-Month Portfolio Value</div>
+            <div class="hero-label">120-Month Portfolio Value</div>
             <div class="hero-amount tabular">${formatINR(p.totalTarget)}</div>
           </div>
           <div class="hero-badge tabular">${overallPct}% done</div>
@@ -1372,7 +1372,7 @@
         <div class="mini-kpi">
           <div class="mini-kpi-label">Active Clients</div>
           <div class="mini-kpi-val tabular">${p.clientCount}</div>
-          <div class="mini-kpi-sub">${p.completedCount} completed 60 mo</div>
+          <div class="mini-kpi-sub">${p.completedCount} completed ${TENURE_MONTHS} mo</div>
         </div>
         <div class="mini-kpi">
           <div class="mini-kpi-label">Paid This Month</div>
@@ -1411,7 +1411,7 @@
             <span class="excel-box-title">Yearly Excel Statement</span>
             <span class="excel-badge">6-Sheet .xlsx</span>
           </div>
-          <p class="excel-sub">Includes Yearly Summary, Client Statements, Date-Wise Register, All Entries, 60-Mo Collection Dates &amp; Passbook Grid (4×15 color-coded cards).</p>
+          <p class="excel-sub">Includes Yearly Summary, Client Statements, Date-Wise Register, All Entries, 120-Mo Collection Dates &amp; Passbook Grid (4×30 color-coded cards).</p>
           <div class="excel-controls">
             <select id="excel-year-mode" class="excel-select" aria-label="Year type">
               <option value="cal" ${ui.excelYearMode === 'cal' ? 'selected' : ''}>Calendar (Jan–Dec)</option>
@@ -1430,7 +1430,7 @@
             <span class="excel-box-title" style="color:var(--primary)">Website Data (Export &amp; Import)</span>
             <span class="excel-badge" style="background:var(--primary-soft);color:var(--primary-soft-text)">Full JSON</span>
           </div>
-          <p class="excel-sub">Save all website data (clients, 60-month payments, settings &amp; theme) to transfer between phone/PC or restore anytime.${state.lastBackupAt ? `<br><strong>Last exported:</strong> ${esc(formatDateShort(state.lastBackupAt.slice(0, 10)))}` : ''}</p>
+          <p class="excel-sub">Save all website data (clients, 120-month payments, settings &amp; theme) to transfer between phone/PC or restore anytime.${state.lastBackupAt ? `<br><strong>Last exported:</strong> ${esc(formatDateShort(state.lastBackupAt.slice(0, 10)))}` : ''}</p>
           <div class="excel-controls">
             <button class="btn btn-primary btn-sm" id="sum-backup-json">Export Website Data</button>
             <button class="btn btn-outline btn-sm" id="sum-restore-json">Import Website Data</button>
@@ -1484,7 +1484,7 @@
     document.getElementById('sum-reset-data').addEventListener('click', confirmResetAll);
   }
 
-  /* -------------------- CLIENT DETAIL (60-MONTH PASSBOOK) -------------------- */
+  /* -------------------- CLIENT DETAIL (120-MONTH PASSBOOK) -------------------- */
   function renderClientDetail(clientId) {
     const client = state.clients.find((c) => c.id === clientId);
     if (!client) {
@@ -1598,7 +1598,7 @@
             <div class="progress-fill ${s.isCompleted ? 'done' : ''}" style="width:${s.progressPct}%"></div>
           </div>
           <div class="cc-progress-labels tabular">
-            <span>${s.paidCount} of 60 months collected (${s.progressPct}%)</span>
+            <span>${s.paidCount} of ${TENURE_MONTHS} months collected (${s.progressPct}%)</span>
             <span>${s.remainingMonths} months left</span>
           </div>
         </div>
@@ -1608,10 +1608,10 @@
         <div class="mini-kpi">
           <div class="mini-kpi-label">Monthly RD Amount</div>
           <div class="mini-kpi-val tabular" style="color:var(--primary)">${formatINR(client.monthlyAmount)}</div>
-          <div class="mini-kpi-sub">Total 60 Mo: ${formatINR(s.totalTarget)}</div>
+          <div class="mini-kpi-sub">Total ${TENURE_MONTHS} Mo: ${formatINR(s.totalTarget)}</div>
         </div>
         <div class="mini-kpi">
-          <div class="mini-kpi-label">Total Pending (60 Mo)</div>
+          <div class="mini-kpi-label">Total Pending (${TENURE_MONTHS} Mo)</div>
           <div class="mini-kpi-val tabular" style="color:${s.totalPending === 0 ? 'var(--paid)' : 'var(--overdue)'}">${formatINR(s.totalPending)}</div>
           <div class="mini-kpi-sub">${s.dueNowAmount > 0 ? `Due now: ${formatINR(s.dueNowAmount)}` : 'Up to date'}</div>
         </div>
@@ -1643,7 +1643,7 @@
 
       <div class="passbook-card">
         <div class="passbook-top">
-          <h3 class="passbook-title">60-Month Passbook</h3>
+          <h3 class="passbook-title">120-Month Passbook</h3>
           <div class="view-toggle">
             <button class="vt-btn ${ui.detailViewMode === 'grid' ? 'active' : ''}" data-vt="grid">Grid</button>
             <button class="vt-btn ${ui.detailViewMode === 'list' ? 'active' : ''}" data-vt="list">List</button>
@@ -1684,7 +1684,7 @@
       client.accountNo ? `RD A/C: ${client.accountNo}` : null,
       `Monthly RD: ${formatINR(client.monthlyAmount)}`,
       `Due Date: ${ordinal(client.dueDay)} of every month`,
-      `Paid: ${s.paidCount} / 60 months (${formatINR(s.totalCollected)})`,
+      `Paid: ${s.paidCount} / ${TENURE_MONTHS} months (${formatINR(s.totalCollected)})`,
       s.totalDiscount > 0 ? `Discount Applied: ${formatINR(s.totalDiscount)}` : null,
       `Total Pending: ${formatINR(s.totalPending)}`,
       s.dueNowAmount > 0 ? `Currently Due: ${formatINR(s.dueNowAmount)}` : `Status: Up to date`,
@@ -1747,13 +1747,13 @@
   function updateClientFormPreview() {
     const amt = Math.max(0, Number(document.getElementById('cf-amount').value) || 0);
     const start = document.getElementById('cf-start-date').value || todayStr();
-    const prepaid = Math.max(0, Math.min(60, Number(document.getElementById('cf-prepaid').value) || 0));
+    const prepaid = Math.max(0, Math.min(TENURE_MONTHS, Number(document.getElementById('cf-prepaid').value) || 0));
     const isEdit = Boolean(document.getElementById('cf-id').value);
     const endYM = addMonths(start.slice(0, 7), TENURE_MONTHS - 1);
-    const total60 = amt * TENURE_MONTHS;
+    const totalTenure = amt * TENURE_MONTHS;
     const text = isEdit
-      ? `60-month RD Total: ${formatINR(total60)} • Maturity: ${formatYMFull(endYM)}`
-      : `60-mo Total: ${formatINR(total60)} • Maturity: ${formatYMFull(endYM)}${prepaid > 0 ? ` • Pending after ${prepaid} paid: ${formatINR(Math.max(0, total60 - prepaid * amt))}` : ''}`;
+      ? `${TENURE_MONTHS}-month RD Total: ${formatINR(totalTenure)} • Maturity: ${formatYMFull(endYM)}`
+      : `${TENURE_MONTHS}-mo Total: ${formatINR(totalTenure)} • Maturity: ${formatYMFull(endYM)}${prepaid > 0 ? ` • Pending after ${prepaid} paid: ${formatINR(Math.max(0, totalTenure - prepaid * amt))}` : ''}`;
     document.getElementById('cf-preview').textContent = text;
   }
 
@@ -1769,7 +1769,7 @@
     const familyHead = document.getElementById('cf-family-head').value.trim();
     const status = document.getElementById('cf-status').value === 'discontinued' ? 'discontinued' : 'active';
     const notes = document.getElementById('cf-notes').value.trim();
-    const prepaid = Math.max(0, Math.min(60, Number(document.getElementById('cf-prepaid').value) || 0));
+    const prepaid = Math.max(0, Math.min(TENURE_MONTHS, Number(document.getElementById('cf-prepaid').value) || 0));
 
     if (!name) return;
 
@@ -1832,7 +1832,7 @@
     const info = getInstallmentMeta(client, monthNum);
     document.getElementById('pf-client-id').value = client.id;
     document.getElementById('pf-month-num').value = monthNum;
-    document.getElementById('sheet-payment-title').textContent = info.payment ? `Edit Month ${monthNum} / 60` : `Collect Month ${monthNum} / 60`;
+    document.getElementById('sheet-payment-title').textContent = info.payment ? `Edit Month ${monthNum} / ${TENURE_MONTHS}` : `Collect Month ${monthNum} / ${TENURE_MONTHS}`;
     document.getElementById('sheet-payment-sub').textContent = `${client.name} • ${formatYMFull(info.ym)} (Due ${formatDateShort(info.dueDate)})`;
     document.getElementById('pf-date').value = info.payment ? info.payment.date : (ui.quickCollectDate || todayStr());
     document.getElementById('pf-amount').value = info.payment ? info.payment.amount : client.monthlyAmount;
@@ -2162,7 +2162,7 @@
             <div class="fp-acc-top">
               <input type="checkbox" disabled>
               <div class="fp-acc-info">
-                <div class="fp-acc-name">${esc(c.name)} <span class="status-pill paid">Completed 60/60</span></div>
+                <div class="fp-acc-name">${esc(c.name)} <span class="status-pill paid">Completed ${TENURE_MONTHS}/${TENURE_MONTHS}</span></div>
                 <div class="fp-acc-meta tabular">${c.accountNo ? `${esc(c.accountNo)} • ` : ''}Started ${formatDateShort(c.startDate)}</div>
               </div>
             </div>
@@ -2846,7 +2846,7 @@
       const subParts = [];
       if (client.familyHead) subParts.push(`Family: ${client.familyHead}`);
       if (client.accountNo) subParts.push(client.accountNo);
-      subParts.push('60-Month RD Passbook');
+      subParts.push(`${TENURE_MONTHS}-Month RD Passbook`);
       if (isDiscontinued(client)) subParts.push('[DISCONTINUED]');
       const subText = subParts.join(' • ');
       const r2 = bannerSubFill();
@@ -2860,17 +2860,17 @@
       pushRow([
         buildPassbookKpiCell('Monthly RD', formatINR(client.monthlyAmount), 'FF0F766E'),
         null,
-        buildPassbookKpiCell('Paid Months', `${s.paidCount}/60 (${s.progressPct}%)`, 'FF15803D'),
+        buildPassbookKpiCell('Paid Months', `${s.paidCount}/${TENURE_MONTHS} (${s.progressPct}%)`, 'FF15803D'),
         null,
         buildPassbookKpiCell('Collected', formatINR(s.totalCollected), 'FF15803D'),
         null,
-        buildPassbookKpiCell('Pending (60 Mo)', formatINR(s.totalPending), s.totalPending === 0 ? 'FF15803D' : 'FFB91C1C')
+        buildPassbookKpiCell('Pending (120 Mo)', formatINR(s.totalPending), s.totalPending === 0 ? 'FF15803D' : 'FFB91C1C')
       ], 34);
 
       pushRow([], 8);
 
       // Passbook title & legend
-      pushRow([{ v: '60-Month Passbook', s: 14 }], 24);
+      pushRow([{ v: `${TENURE_MONTHS}-Month Passbook`, s: 14 }], 24);
       merges.push(`A${rStart + 5}:G${rStart + 5}`);
 
       pushRow([
@@ -2885,19 +2885,20 @@
 
       pushRow([], 9);
 
-      // 4 columns × 15 rows = M1..M60 card grid
-      for (let g = 0; g < 15; g++) {
+      // 4 columns × 30 rows = M1..M120 card grid
+      const gridRows = Math.ceil(TENURE_MONTHS / 4);
+      for (let g = 0; g < gridRows; g++) {
         const base = g * 4 + 1;
         pushRow([
-          buildPassbookTileCell(client, base),
+          base <= TENURE_MONTHS ? buildPassbookTileCell(client, base) : null,
           null,
-          buildPassbookTileCell(client, base + 1),
+          base + 1 <= TENURE_MONTHS ? buildPassbookTileCell(client, base + 1) : null,
           null,
-          buildPassbookTileCell(client, base + 2),
+          base + 2 <= TENURE_MONTHS ? buildPassbookTileCell(client, base + 2) : null,
           null,
-          buildPassbookTileCell(client, base + 3)
+          base + 3 <= TENURE_MONTHS ? buildPassbookTileCell(client, base + 3) : null
         ], 50);
-        if (g < 14) {
+        if (g < gridRows - 1) {
           pushRow([], 8);
         }
       }
@@ -2958,13 +2959,13 @@
     const detailsSheet = {
       name: 'Installment Details',
       rows: [
-        [{ v: `${client.name} — 60-Month RD Passbook Details`, s: 1 }],
-        [{ v: `${client.accountNo ? 'A/C: ' + client.accountNo + '   |   ' : ''}Monthly RD: ${formatINR(client.monthlyAmount)}   |   Paid: ${s.paidCount}/60   |   Pending: ${formatINR(s.totalPending)}`, s: 6 }],
+        [{ v: `${client.name} — ${TENURE_MONTHS}-Month RD Passbook Details`, s: 1 }],
+        [{ v: `${client.accountNo ? 'A/C: ' + client.accountNo + '   |   ' : ''}Monthly RD: ${formatINR(client.monthlyAmount)}   |   Paid: ${s.paidCount}/${TENURE_MONTHS}   |   Pending: ${formatINR(s.totalPending)}`, s: 6 }],
         [],
         hdr(['Month #', 'RD Month', 'Due Date', 'Status', 'Collection Date', 'Amount (INR)', 'Discount (INR)', 'Mode', 'Note']),
         ...detailRows,
         [
-          totText('TOTAL'), totText('60 Months'), totText(''), totText(`${s.paidCount}/60 Paid`),
+          totText('TOTAL'), totText(`${TENURE_MONTHS} Months`), totText(''), totText(`${s.paidCount}/${TENURE_MONTHS} Paid`),
           totText(''), totCur(sumPaid), totCur(sumDisc), totText(''), totText(`Pending: ${formatINR(s.totalPending)}`)
         ]
       ],
@@ -3104,7 +3105,7 @@
 
     // Sheet 1: Yearly Summary
     const s1Rows = [
-      [{ v: `RD Collect 60 — Yearly Statement Backup`, s: 1 }],
+      [{ v: `RD Collect 120 — Yearly Statement Backup`, s: 1 }],
       [{ v: `Period: ${periodLabel}   |   Generated: ${formatDateShort(todayStr())}`, s: 6 }],
       [],
       hdr(['Summary Metric', 'Amount / Value']),
@@ -3117,8 +3118,8 @@
       [{ v: 'Yearly / Bulk Discounts Given', s: 7 }, cur(totDisc)],
       [totText('Total Net Collected (Period)'), totCur(totNet)],
       [{ v: 'Total RD Value Credited (Net + Discount)', s: 7 }, cur(totNet + totDisc)],
-      [{ v: 'Overall 60-Mo Portfolio Target', s: 7 }, cur(portfolioTarget)],
-      [{ v: 'Overall 60-Mo Total Pending (All Clients)', s: 7 }, cur(portfolioPending)],
+      [{ v: 'Overall 120-Mo Portfolio Target', s: 7 }, cur(portfolioTarget)],
+      [{ v: 'Overall 120-Mo Total Pending (All Clients)', s: 7 }, cur(portfolioPending)],
       [],
       hdr(['Month', 'GPay (INR)', 'Cash (INR)', 'Bank (INR)', 'Other (INR)', 'Discount (INR)', 'Net Collected (INR)', 'Entries']),
       ...monthlyRows.map((r) => [
@@ -3143,7 +3144,7 @@
       return [
         c.order, c.name, c.familyHead || '', getClientStatusLabel(c, s), c.accountNo, c.phone, cur(c.monthlyAmount), c.dueDay,
         cur(cy.gpay), cur(cy.cash), cur(cy.bankOther), cur(cy.discount), cur(cy.net), cy.monthsPaid,
-        `${s.paidCount}/60`, cur(s.totalCollected), cur(s.totalDiscount), cur(s.totalPending),
+        `${s.paidCount}/${TENURE_MONTHS}`, cur(s.totalCollected), cur(s.totalDiscount), cur(s.totalPending),
         s.lastCollectionDate ? formatDateShort(s.lastCollectionDate) : '—'
       ];
     });
@@ -3153,7 +3154,7 @@
       hdr([
         'No', 'Client Name', 'Family Head', 'Status', 'Account No', 'Phone', 'Monthly RD', 'Due Day',
         'Year GPay', 'Year Cash', 'Year Bank/Other', 'Year Discount', 'Year Net Paid', 'Year Inst.',
-        'Total Paid Mo', 'All-Time Collected', 'All-Time Discount', '60-Mo Pending', 'Last Collection Date'
+        'Total Paid Mo', 'All-Time Collected', 'All-Time Discount', '120-Mo Pending', 'Last Collection Date'
       ]),
       ...s2Data,
       [
@@ -3192,7 +3193,7 @@
       ]
     ];
 
-    // Sheet 5: 60-Mo Collection Dates (All Clients × M1–M60)
+    // Sheet 5: 120-Mo Collection Dates (All Clients × M1–M120)
     const monthHeaders = [];
     const monthPaidCounts = new Array(TENURE_MONTHS).fill(0);
     for (let m = 1; m <= TENURE_MONTHS; m++) {
@@ -3223,18 +3224,18 @@
         c.dueDay,
         formatDateShort(c.startDate),
         formatDateShort(s.maturityDate),
-        `${s.paidCount}/60`,
+        `${s.paidCount}/${TENURE_MONTHS}`,
         cur(s.totalPending),
         ...monthDates
       ];
     });
     const s5Rows = [
-      [{ v: `60-Month Collection Dates — All Clients (M1–M60)`, s: 1 }],
-      [{ v: `Generated: ${formatDateShort(todayStr())}   |   All ${sortedClients.length} clients • Full 60-month tenure • Blank = unpaid`, s: 6 }],
+      [{ v: `120-Month Collection Dates — All Clients (M1–M120)`, s: 1 }],
+      [{ v: `Generated: ${formatDateShort(todayStr())}   |   All ${sortedClients.length} clients • Full ${TENURE_MONTHS}-month tenure • Blank = unpaid`, s: 6 }],
       [],
       hdr([
         'No', 'Client Name', 'Account No', 'Phone', 'Monthly RD', 'Due Day',
-        'Start Date', 'Maturity Date', 'Paid (of 60)', '60-Mo Pending',
+        'Start Date', 'Maturity Date', `Paid (of ${TENURE_MONTHS})`, `${TENURE_MONTHS}-Mo Pending`,
         ...monthHeaders
       ]),
       ...s5Data,
@@ -3255,7 +3256,7 @@
       { name: 'Client Statements', rows: s2Rows, widths: [6, 22, 18, 13, 12, 14, 12, 8, 13, 13, 15, 13, 14, 10, 12, 16, 15, 15, 18] },
       { name: 'Date-Wise Register', rows: s3Rows, widths: [18, 14, 14, 14, 14, 15, 16, 10] },
       { name: 'All Entries', rows: s4Rows, widths: [15, 9, 22, 18, 12, 10, 16, 10, 15, 14, 16, 28] },
-      { name: '60-Mo Collection Dates', rows: s5Rows, widths: s5Widths },
+      { name: '120-Mo Collection Dates', rows: s5Rows, widths: s5Widths },
       passbookGridSheet
     ]);
 
@@ -3267,8 +3268,8 @@
   function exportClientsCSV() {
     const headers = [
       'No', 'Client Name', 'Family Head', 'Status', 'Account No', 'Phone', 'Monthly RD (INR)',
-      'Due Day', 'Start Date', 'Maturity Date', 'Paid Months (of 60)',
-      'Remaining Months', 'Total 60-Mo Value', 'Net Collected', 'Discount Given', 'Total Pending',
+      'Due Day', 'Start Date', 'Maturity Date', 'Paid Months (of 120)',
+      'Remaining Months', 'Total 120-Mo Value', 'Net Collected', 'Discount Given', 'Total Pending',
       'Due Now', 'Last Collection Date', 'Notes'
     ];
     const rows = [headers.map(csvCell).join(',')];
@@ -3309,8 +3310,8 @@
         ].map(csvCell).join(','));
       }
     }
-    downloadFile(`RD-Full-Ledger-60Mo-${todayStr()}.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
-    showToast('Exported full 60-month ledger CSV');
+    downloadFile(`RD-Full-Ledger-120Mo-${todayStr()}.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
+    showToast('Exported full 120-month ledger CSV');
   }
 
   function exportSingleClientCSV(client) {
@@ -3328,7 +3329,7 @@
       ].map(csvCell).join(','));
     }
     const safeName = client.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
-    downloadFile(`RD-${safeName}-60Mo.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
+    downloadFile(`RD-${safeName}-120Mo.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
     showToast(`Exported ${client.name} passbook CSV`);
   }
 
@@ -3337,7 +3338,7 @@
     state.lastBackupAt = exportedAt;
     saveState();
     const payload = {
-      app: 'RD Collect 60',
+      app: 'RD Collect 120',
       storageKey: STORAGE_KEY,
       exportedAt,
       version: 2,
